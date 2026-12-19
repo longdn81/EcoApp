@@ -36,7 +36,7 @@ export default function LoginScreen() {
   });
 
   const onSubmit = (_values: LoginFormValues) => {
-    router.replace('/(auth)/survey' as Parameters<typeof router.replace>[0]);
+    router.replace('/(tabs)' as Parameters<typeof router.replace>[0]);
   };
 
   return (

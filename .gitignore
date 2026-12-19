@@ -31,7 +31,24 @@ yarn-error.*
 *.pem
 
 # local env files
-.env*.local
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# backend build & local databases
+backend/node_modules/
+backend/dist/
+*.db
+*.db-journal
+
+# tooling / generated caches
+.tamagui/
+graphify-out/
+src/graphify-out/
+.stitch/
 
 # typescript
 *.tsbuildinfo

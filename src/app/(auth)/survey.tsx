@@ -81,12 +81,6 @@ const dietOptions: DietOption[] = [
 ];
 
 const allergyOptions = ['Hải sản & Giáp xác', 'Đậu phộng & Các hạt', 'Sữa bò / Lactose', 'Gluten / Bột mì', 'Không chứa cay', 'Trứng'];
-const shoppingFrequencies = [
-  'Hàng ngày',
-  '2–3 lần/tuần',
-  '1 lần/tuần',
-  'Ít hơn 1 lần/tuần',
-];
 
 export default function SurveyScreen() {
   const router = useRouter();
@@ -94,8 +88,11 @@ export default function SurveyScreen() {
   const [selectedGoals, setSelectedGoals] = useState<string[]>(['savings', 'waste']);
   const [selectedDiets, setSelectedDiets] = useState<string[]>(['omnivore']);
   const [selectedAllergies, setSelectedAllergies] = useState<string[]>(['Hải sản & Giáp xác']);
-  const [familySize, setFamilySize] = useState<number>(2);
-  const [shoppingFrequency, setShoppingFrequency] = useState<string>('2–3 lần/tuần');
+  const [familySize] = useState<number>(2);
+  const [shoppingFrequency] = useState<string>('2–3 lần/tuần');
+  const [selectedHousehold, setSelectedHousehold] = useState<'solo' | 'couple' | 'small' | 'large'>('couple');
+  const [selectedCookingPattern, setSelectedCookingPattern] = useState<'daily' | 'occasional' | 'rare' | 'prep'>('daily');
+  const [selectedPickupSlot, setSelectedPickupSlot] = useState<'lunch' | 'evening' | 'any'>('evening');
 
   const {
     control,
@@ -166,6 +163,7 @@ export default function SurveyScreen() {
   }, [familySize, selectedDiets, selectedGoals, shoppingFrequency]);
 
   const renderHeader = () => {
+    const isHouseholdStep = step === 2;
     const showSkip = step === 0 || step === 1 || step === 2 || step === 3;
 
     return (
@@ -175,11 +173,26 @@ export default function SurveyScreen() {
         </Pressable>
 
         <View style={styles.progressWrap}>
-          <AppText variant="caption" color="textMuted" style={styles.progressLabel}>
-            {step === 4 ? 'Hoàn tất' : `Bước ${step + 1}/5`}
-          </AppText>
+          <View style={styles.headerTextRow}>
+            <AppText variant="caption" color="textMuted" style={styles.progressLabel}>
+              {isHouseholdStep ? 'Bước 3/4' : step === 4 ? 'Hoàn tất' : `Bước ${step + 1}/5`}
+            </AppText>
+            {isHouseholdStep ? (
+              <AppText variant="caption" color="textMuted" style={styles.progressMetaText}>
+                Khung Giờ Nhận Hàng
+              </AppText>
+            ) : null}
+          </View>
+
           <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: `${progressPercent}%` }]} />
+            <View
+              style={[
+                styles.progressFill,
+                {
+                  width: `${isHouseholdStep ? 75 : progressPercent}%`,
+                },
+              ]}
+            />
           </View>
         </View>
 
@@ -304,78 +317,265 @@ export default function SurveyScreen() {
     </View>
   );
 
+  const householdOptions = [
+    {
+      id: 'solo',
+      label: 'Độc thân',
+      subLabel: '1 người',
+      icon: 'account',
+      iconFamily: 'material-community' as const,
+    },
+    {
+      id: 'couple',
+      label: 'Cặp đôi',
+      subLabel: '2 người',
+      icon: 'account-multiple',
+      iconFamily: 'material-community' as const,
+      badge: 'Phù hợp túi mù mini',
+      active: true,
+    },
+    {
+      id: 'small',
+      label: 'Gia đình nhỏ',
+      subLabel: '3 - 4 người',
+      icon: 'home-outline',
+      iconFamily: 'material-community' as const,
+    },
+    {
+      id: 'large',
+      label: 'Đại gia đình',
+      subLabel: '5+ người',
+      icon: 'account-group-outline',
+      iconFamily: 'material-community' as const,
+    },
+  ];
+
+  const cookingOptions = [
+    {
+      id: 'daily',
+      title: 'Nấu hầu như mỗi ngày',
+      subtitle: '5 - 7 ngày / tuần',
+      icon: 'silverware-fork-knife',
+      accent: '#D9F6E9',
+      iconColor: colors.primary,
+    },
+    {
+      id: 'occasional',
+      title: 'Thỉnh thoảng',
+      subtitle: '2 - 4 ngày / tuần',
+      icon: 'bowl-mix',
+      accent: '#F3F6F5',
+      iconColor: '#4B5563',
+    },
+    {
+      id: 'rare',
+      title: 'Hiếm khi nấu',
+      subtitle: 'Chủ yếu ăn ngoài & đặt món tiện lợi',
+      icon: 'package-variant',
+      accent: '#F3F6F5',
+      iconColor: '#4B5563',
+    },
+    {
+      id: 'prep',
+      title: 'Meal Prep cuối tuần',
+      subtitle: 'Chuẩn bị sẵn khẩu phần cho cả tuần',
+      icon: 'food',
+      accent: '#F3F6F5',
+      iconColor: '#4B5563',
+    },
+  ];
+
+  const pickupWindowOptions = [
+    { id: 'lunch', label: 'Trưa (11:30 – 13:30)', icon: 'sun', iconFamily: 'material-community' as const },
+    { id: 'evening', label: 'Chiều tối (17:30 – 20:30)', icon: 'moon-waning-crescent', iconFamily: 'material-community' as const },
+    { id: 'any', label: 'Bất kỳ lúc nào rảnh', icon: 'star', iconFamily: 'material-community' as const },
+  ];
+
+  const GridOptionCard = ({
+    item,
+    active,
+    onPress,
+  }: {
+    item: (typeof householdOptions)[number];
+    active: boolean;
+    onPress: () => void;
+  }) => (
+    <Pressable
+      onPress={onPress}
+      style={[
+        styles.gridCard,
+        active && styles.gridCardActive,
+      ]}
+    >
+      {item.badge ? <View style={styles.gridBadge}>{item.badge}</View> : null}
+
+      <View style={[styles.iconTile, active && styles.iconTileActive]}>
+        <Icon
+          name={item.icon as any}
+          family={item.iconFamily}
+          size={28}
+          color={active ? colors.primary : '#5B6475'}
+        />
+      </View>
+
+      <AppText variant="subhead" color="text" style={styles.gridTitle}>
+        {item.label}
+      </AppText>
+      <AppText variant="caption" color="textMuted" style={styles.gridSubtitle}>
+        {item.subLabel}
+      </AppText>
+    </Pressable>
+  );
+
+  const RadioOptionCard = ({
+    item,
+    active,
+    onPress,
+  }: {
+    item: (typeof cookingOptions)[number];
+    active: boolean;
+    onPress: () => void;
+  }) => (
+    <Pressable
+      onPress={onPress}
+      style={[
+        styles.radioCard,
+        active && styles.radioCardActive,
+      ]}
+    >
+      <View style={[styles.radioIconWrap, { backgroundColor: active ? '#D9F6E9' : '#F3F6F5' }]}>
+        <Icon
+          name={item.icon as any}
+          family="material-community"
+          size={22}
+          color={active ? colors.primary : '#4B5563'}
+        />
+      </View>
+
+      <View style={styles.radioTextWrap}>
+        <AppText variant="subhead" color="text" style={styles.radioTitle}>
+          {item.title}
+        </AppText>
+        <AppText variant="caption" color="textMuted" style={styles.radioSubtitle}>
+          {item.subtitle}
+        </AppText>
+      </View>
+
+      <View style={[styles.radioCheck, active && styles.radioCheckActive]}>
+        {active ? <Icon name="check" family="material-community" size={14} color={colors.white} /> : null}
+      </View>
+    </Pressable>
+  );
+
+  const TimePill = ({
+    item,
+    active,
+    onPress,
+  }: {
+    item: (typeof pickupWindowOptions)[number];
+    active: boolean;
+    onPress: () => void;
+  }) => (
+    <Pressable
+      onPress={onPress}
+      style={[
+        styles.timePill,
+        active && styles.timePillActive,
+      ]}
+    >
+      <View style={styles.timePillIconWrap}>
+        <Icon name={item.icon as any} family={item.iconFamily} size={14} color={active ? colors.primary : '#4B5563'} />
+      </View>
+      <AppText variant="body" color={active ? 'primary' : 'text'} style={styles.timePillText}>
+        {item.label}
+      </AppText>
+      {active ? <Icon name="check" family="material-community" size={14} color={colors.primary} /> : null}
+    </Pressable>
+  );
+
   const renderStepTwo = () => (
     <View style={styles.stepContent}>
-      <AppText variant="h2" color="text" style={styles.stepTitle}>
-        Quy mô gia đình và thói quen nấu nướng
-      </AppText>
-      <AppText variant="body" color="textMuted" style={styles.stepDescription}>
-        Dựa trên thông tin này, EcoSave sẽ gợi ý khẩu phần phù hợp hơn cho bạn.
-      </AppText>
+      <View style={styles.introCard}>
+        <View style={styles.introIconWrap}>
+          <Icon name="fridge" family="material-community" size={26} color={colors.primary} />
+        </View>
+        <AppText variant="body" color="textMuted" style={styles.introText}>
+          EcoSave sẽ tối ưu hoá khẩu phần và kho đồ theo thói quen của bạn.
+        </AppText>
+      </View>
 
-      <Card style={styles.familyCard} elevated={false}>
-        <AppText variant="body" color="textMuted" style={styles.sectionLabel}>
-          Quy mô gia đình
+      <View style={styles.sectionBlock}>
+        <AppText variant="h2" color="text" style={styles.stepTitle}>
+          Gia đình & Thói quen ăn uống
+        </AppText>
+        <AppText variant="body" color="textMuted" style={styles.stepDescription}>
+          Dữ liệu này giúp AI dự đoán khung giờ nhận hàng phù hợp với lối sống của bạn.
+        </AppText>
+      </View>
+
+      <View style={styles.sectionHeaderRow}>
+        <AppText variant="subhead" color="text" style={styles.sectionTitle}>
+          Quy mô số người trong nhà
+        </AppText>
+        <AppText variant="caption" color="textMuted" style={styles.sectionBadge}>
+          Đặc tính
+        </AppText>
+      </View>
+
+      <View style={styles.gridWrap}>
+        {householdOptions.map((item) => (
+          <GridOptionCard
+            key={item.id}
+            item={item}
+            active={selectedHousehold === item.id}
+            onPress={() => setSelectedHousehold(item.id as typeof selectedHousehold)}
+          />
+        ))}
+      </View>
+
+      <View style={styles.sectionDivider} />
+
+      <View style={styles.sectionBlockSimple}>
+        <AppText variant="subhead" color="text" style={styles.sectionTitle}>
+          Tần suất bạn tự nấu ăn tại nhà
         </AppText>
 
-        <View style={styles.stepperRow}>
-          <Pressable
-            style={styles.stepperButton}
-            onPress={() => setFamilySize((current) => Math.max(1, current - 1))}
-          >
-            <Icon name="minus" family="material-community" size={18} color={colors.text} />
-          </Pressable>
-
-          <AppText variant="h2" color="text" style={styles.familyNumber}>
-            {familySize}
-          </AppText>
-
-          <Pressable
-            style={styles.stepperButton}
-            onPress={() => setFamilySize((current) => Math.min(10, current + 1))}
-          >
-            <Icon name="plus" family="material-community" size={18} color={colors.text} />
-          </Pressable>
+        <View style={styles.radioList}>
+          {cookingOptions.map((item) => (
+            <RadioOptionCard
+              key={item.id}
+              item={item}
+              active={selectedCookingPattern === item.id}
+              onPress={() => setSelectedCookingPattern(item.id as typeof selectedCookingPattern)}
+            />
+          ))}
         </View>
+      </View>
 
-        <View style={styles.familyPickGrid}>
-          {[1, 2, 3, 4, 5, 6].map((value) => {
-            const active = familySize === value;
-            return (
-              <Pressable
-                key={value}
-                onPress={() => setFamilySize(value)}
-                style={[styles.familyPick, active && styles.familyPickSelected]}
-              >
-                <AppText variant="body" color={active ? 'primary' : 'textMuted'}>
-                  {value}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
-      </Card>
-
-      <View style={styles.frequencyWrap}>
-        <AppText variant="body" color="textMuted" style={styles.sectionLabel}>
-          Tần suất mua thực phẩm
+      <View style={styles.sectionBlockSimple}>
+        <AppText variant="subhead" color="text" style={styles.sectionTitle}>
+          Thời gian lấy đồ ăn giải cứu
         </AppText>
 
-        {shoppingFrequencies.map((option) => {
-          const active = shoppingFrequency === option;
-          return (
-            <Pressable
-              key={option}
-              onPress={() => setShoppingFrequency(option)}
-              style={[styles.frequencyOption, active && styles.frequencyOptionSelected]}
-            >
-              <View style={[styles.radio, active && styles.radioSelected]} />
-              <AppText variant="body" color={active ? 'text' : 'textMuted'} style={styles.frequencyText}>
-                {option}
-              </AppText>
-            </Pressable>
-          );
-        })}
+        <View style={styles.timePillRow}>
+          {pickupWindowOptions.map((item) => (
+            <TimePill
+              key={item.id}
+              item={item}
+              active={selectedPickupSlot === item.id}
+              onPress={() => setSelectedPickupSlot(item.id as typeof selectedPickupSlot)}
+            />
+          ))}
+        </View>
+      </View>
+
+      <View style={styles.alertBanner}>
+        <View style={styles.alertIconWrap}>
+          <Icon name="lightbulb-on-outline" family="material-community" size={16} color={colors.primary} />
+        </View>
+        <AppText variant="caption" color="text" style={styles.alertText}>
+          Tự động kích hoạt AI Pantry Alert - Ước tính tiết kiệm khoảng 420.000đ/tháng.
+        </AppText>
       </View>
     </View>
   );
@@ -586,7 +786,16 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 6,
   },
+  headerTextRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
   progressLabel: {
+    textAlign: 'center',
+  },
+  progressMetaText: {
     textAlign: 'center',
   },
   progressTrack: {
@@ -605,7 +814,58 @@ const styles = StyleSheet.create({
   },
   stepContent: {
     flex: 1,
-    gap: spacing.md,
+    gap: 16,
+  },
+  introCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 16,
+    borderRadius: 16,
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#DBF7E7',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  introIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#DFF7EA',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  introText: {
+    flex: 1,
+    lineHeight: 20,
+  },
+  sectionBlock: {
+    gap: 4,
+  },
+  sectionBlockSimple: {
+    gap: 12,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 4,
+  },
+  sectionTitle: {
+    fontWeight: '700',
+  },
+  sectionBadge: {
+    backgroundColor: '#E8F8ED',
+    color: colors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    overflow: 'hidden',
   },
   stepTitle: {
     textAlign: 'left',
@@ -616,6 +876,171 @@ const styles = StyleSheet.create({
   },
   optionList: {
     gap: spacing.sm,
+  },
+  gridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  gridCard: {
+    width: '48%',
+    padding: 16,
+    borderRadius: 16,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    minHeight: 146,
+    justifyContent: 'center',
+    alignItems: 'center',
+    position: 'relative',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  gridCardActive: {
+    backgroundColor: '#E6F4EA',
+    borderColor: '#10B981',
+  },
+  gridBadge: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    backgroundColor: '#FDE68A',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  iconTile: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    backgroundColor: '#EEF2F7',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  iconTileActive: {
+    backgroundColor: '#DFF7EA',
+  },
+  gridTitle: {
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  gridSubtitle: {
+    textAlign: 'center',
+  },
+  sectionDivider: {
+    height: 1,
+    backgroundColor: '#E2E8F0',
+    marginVertical: 4,
+  },
+  radioList: {
+    gap: 12,
+  },
+  radioCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
+  },
+  radioCardActive: {
+    backgroundColor: '#F0FDF4',
+    borderColor: '#C7F0D4',
+  },
+  radioIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  radioTextWrap: {
+    flex: 1,
+    gap: 4,
+  },
+  radioTitle: {
+    fontWeight: '700',
+  },
+  radioSubtitle: {
+    lineHeight: 17,
+  },
+  radioCheck: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: '#D1D5DB',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+  },
+  radioCheckActive: {
+    backgroundColor: '#10B981',
+    borderColor: '#10B981',
+  },
+  timePillRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  timePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 999,
+    backgroundColor: '#F3F6F5',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  timePillActive: {
+    backgroundColor: '#E6F4EA',
+    borderColor: '#6ED3A1',
+  },
+  timePillIconWrap: {
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timePillText: {
+    fontWeight: '600',
+  },
+  alertBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 16,
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#DCFAE8',
+  },
+  alertIconWrap: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#DFF7EA',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alertText: {
+    flex: 1,
+    lineHeight: 18,
   },
   goalCard: {
     flexDirection: 'row',
