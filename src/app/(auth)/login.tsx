@@ -9,19 +9,24 @@ import { z } from 'zod';
 import { colors } from '@/core/theme/colors';
 import { radius } from '@/core/theme/radius';
 import { spacing } from '@/core/theme/spacing';
+import { authRepository } from '@/services/repositories/authRepository';
 import { AppText, Button, Card, Icon, Input } from '@/shared/components';
+import { useAppStore } from '@/stores/useAppStore';
 
 const loginSchema = z.object({
   email: z.string().trim().email('Email chưa đúng định dạng.'),
-  password: z.string().min(8, 'Mật khẩu tối thiểu 8 ký tự.'),
+  password: z.string().min(6, 'Mật khẩu tối thiểu 6 ký tự.'),
 });
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
 export default function LoginScreen() {
+  'use no memo';
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const setAuthSession = useAppStore((s) => s.setAuthSession);
   const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [formError, setFormError] = useState<string>('');
 
   const {
     control,
@@ -35,8 +40,20 @@ export default function LoginScreen() {
     },
   });
 
-  const onSubmit = (_values: LoginFormValues) => {
-    router.replace('/(tabs)' as Parameters<typeof router.replace>[0]);
+  const onSubmit = async (values: LoginFormValues) => {
+    setFormError('');
+    try {
+      const session = await authRepository.login(values);
+      setAuthSession(session.token, session.user);
+      router.replace('/(tabs)' as Parameters<typeof router.replace>[0]);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Không thể kết nối máy chủ để đăng nhập.';
+      console.error('[Login] submit failed:', error);
+      setFormError(message);
+    }
   };
 
   return (
@@ -49,6 +66,7 @@ export default function LoginScreen() {
           styles.container,
           { paddingBottom: insets.bottom + spacing.xl },
         ]}
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <Card elevated style={styles.card}>
@@ -120,6 +138,15 @@ export default function LoginScreen() {
               Quên mật khẩu?
             </AppText>
           </Pressable>
+
+          {formError ? (
+            <View style={styles.errorBanner}>
+              <Icon name="alert-circle-outline" family="material-community" size={18} color={colors.error} />
+              <AppText variant="caption" color="error" style={styles.errorBannerText}>
+                {formError}
+              </AppText>
+            </View>
+          ) : null}
 
           <Button
             label="Đăng nhập"
@@ -201,6 +228,20 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     minHeight: 54,
     borderRadius: radius.lg,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    marginBottom: spacing.sm,
+    padding: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.errorSoft,
+    borderWidth: 1,
+    borderColor: colors.error,
+  },
+  errorBannerText: {
+    flex: 1,
   },
   switchRow: {
     flexDirection: 'row',

@@ -9,14 +9,17 @@ import { z } from 'zod';
 import { colors } from '@/core/theme/colors';
 import { radius } from '@/core/theme/radius';
 import { spacing } from '@/core/theme/spacing';
+import { authRepository } from '@/services/repositories/authRepository';
 import { AppText, Button, Card, Icon, Input } from '@/shared/components';
+import { useAppStore } from '@/stores/useAppStore';
 
 const registerSchema = z
   .object({
     fullName: z.string().trim().min(2, 'Tên của bạn phải có ít nhất 2 ký tự.'),
+    address: z.string().trim().optional(),
     email: z.string().trim().email('Email chưa đúng định dạng.'),
-    password: z.string().min(8, 'Mật khẩu tối thiểu 8 ký tự.'),
-    confirmPassword: z.string().min(8, 'Xác nhận mật khẩu tối thiểu 8 ký tự.'),
+    password: z.string().min(6, 'Mật khẩu tối thiểu 6 ký tự.'),
+    confirmPassword: z.string().min(6, 'Xác nhận mật khẩu tối thiểu 6 ký tự.'),
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: 'Mật khẩu xác nhận không khớp.',
@@ -26,10 +29,13 @@ const registerSchema = z
 type RegisterFormValues = z.infer<typeof registerSchema>;
 
 export default function RegisterScreen() {
+  'use no memo';
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const setAuthSession = useAppStore((s) => s.setAuthSession);
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState<boolean>(false);
+  const [formError, setFormError] = useState<string>('');
 
   const {
     control,
@@ -39,14 +45,32 @@ export default function RegisterScreen() {
     resolver: zodResolver(registerSchema),
     defaultValues: {
       fullName: '',
+      address: '',
       email: '',
       password: '',
       confirmPassword: '',
     },
   });
 
-  const onSubmit = (_values: RegisterFormValues) => {
-    router.replace('/(auth)/survey' as Parameters<typeof router.replace>[0]);
+  const onSubmit = async (values: RegisterFormValues) => {
+    setFormError('');
+    try {
+      const session = await authRepository.register({
+        name: values.fullName,
+        address: values.address ?? '',
+        email: values.email,
+        password: values.password,
+      });
+      setAuthSession(session.token, session.user);
+      router.replace('/(auth)/survey' as Parameters<typeof router.replace>[0]);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Không thể kết nối máy chủ để đăng ký.';
+      console.error('[Register] submit failed:', error);
+      setFormError(message);
+    }
   };
 
   return (
@@ -59,6 +83,7 @@ export default function RegisterScreen() {
           styles.container,
           { paddingBottom: insets.bottom + spacing.xl },
         ]}
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <Card elevated style={styles.card}>
@@ -88,6 +113,23 @@ export default function RegisterScreen() {
                   autoCapitalize="words"
                   leftIcon={<Icon name="account" family="material-community" size={18} color={colors.primary} />}
                   error={errors.fullName?.message}
+                />
+              )}
+            />
+
+            <Controller
+              control={control}
+              name="address"
+              render={({ field: { onChange, onBlur, value } }) => (
+                <Input
+                  label="Địa chỉ"
+                  value={value}
+                  onChangeText={onChange}
+                  onBlur={onBlur}
+                  placeholder="VD: Thảo Điền, TP. Thủ Đức"
+                  autoCapitalize="words"
+                  leftIcon={<Icon name="map-marker-outline" family="material-community" size={18} color={colors.primary} />}
+                  error={errors.address?.message}
                 />
               )}
             />
@@ -165,6 +207,15 @@ export default function RegisterScreen() {
             />
           </View>
 
+          {formError ? (
+            <View style={styles.errorBanner}>
+              <Icon name="alert-circle-outline" family="material-community" size={18} color={colors.error} />
+              <AppText variant="caption" color="error" style={styles.errorBannerText}>
+                {formError}
+              </AppText>
+            </View>
+          ) : null}
+
           <Button
             label="Đăng ký"
             variant="primary"
@@ -239,6 +290,20 @@ const styles = StyleSheet.create({
     marginTop: spacing.xl,
     minHeight: 54,
     borderRadius: radius.lg,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    marginTop: spacing.md,
+    padding: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.errorSoft,
+    borderWidth: 1,
+    borderColor: colors.error,
+  },
+  errorBannerText: {
+    flex: 1,
   },
   switchRow: {
     flexDirection: 'row',

@@ -52,6 +52,7 @@ type PasswordStrength = 'Yếu' | 'Trung bình' | 'Mạnh';
 const OTP_LENGTH = 6;
 
 export default function ForgotPasswordScreen() {
+  'use no memo';
   const router = useRouter();
   const [step, setStep] = useState<number>(0);
   const [countdown, setCountdown] = useState<number>(30);
@@ -250,7 +251,7 @@ export default function ForgotPasswordScreen() {
                 autoCapitalize="none"
                 leftIcon={<Icon name="email-outline" family="material-community" size={18} color={colors.primary} />}
                 error={forgotErrors.identifier?.message}
-                style={styles.inputStyle}
+                containerStyle={styles.inputStyle}
               />
             )}
           />
@@ -302,6 +303,11 @@ export default function ForgotPasswordScreen() {
                 keyboardType="number-pad"
                 maxLength={1}
                 textAlign="center"
+                editable={true}
+                textContentType="oneTimeCode"
+                autoComplete="off"
+                autoCorrect={false}
+                spellCheck={false}
                 selectionColor={colors.primary}
                 style={[
                   styles.otpBox,
@@ -380,7 +386,7 @@ export default function ForgotPasswordScreen() {
                 </Pressable>
               }
               error={resetErrors.password?.message}
-              style={styles.inputStyle}
+              containerStyle={styles.inputStyle}
             />
           )}
         />
@@ -408,7 +414,7 @@ export default function ForgotPasswordScreen() {
                 </Pressable>
               }
               error={resetErrors.confirmPassword?.message}
-              style={styles.inputStyle}
+              containerStyle={styles.inputStyle}
             />
           )}
         />

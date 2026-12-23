@@ -8,7 +8,12 @@
     "scheme": "ecoapp",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "infoPlist": {
+        "NSCameraUsageDescription": "EcoSave cần quyền truy cập Camera để quét thực phẩm bằng AI, đọc hóa đơn và quét mã vạch.",
+        "NSPhotoLibraryUsageDescription": "EcoSave cần quyền truy cập Thư viện ảnh để chọn ảnh thực phẩm và hóa đơn.",
+        "NSLocationWhenInUseUsageDescription": "EcoSave cần quyền vị trí để hiển thị các điểm giải cứu thực phẩm gần bạn và dẫn đường chính xác."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -25,6 +30,18 @@
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "EcoSave cần quyền truy cập Camera để quét thực phẩm bằng AI, đọc hóa đơn và quét mã vạch."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "EcoSave cần quyền vị trí để hiển thị các điểm giải cứu thực phẩm gần bạn."
+        }
+      ],
       [
         "expo-splash-screen",
         {

@@ -1,45 +1,61 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter, type Href } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
+  Text,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { XStack, YStack } from 'tamagui';
 import { z } from 'zod';
 
+import {
+  resolveFoodIcon,
+  suggestFoodIconKey,
+  type FoodIconKey,
+} from '@/constants/foodIcons';
 import { colors } from '@/core/theme/colors';
 import { radius } from '@/core/theme/radius';
 import { spacing } from '@/core/theme/spacing';
+import { useMarketplaceController } from '@/hooks/useMarketplaceController';
 import { formatVnd } from '@/models/marketplace';
 import {
   LISTING_PRESET_IMAGES,
   type CreateListingDraft,
   type ListingShareType,
 } from '@/models/ordersAndImpact';
-import { AppText, Button, Input } from '@/shared/components';
 import { ecosaveApi } from '@/services/api/ecosaveApi';
+import { AppText, Button, FoodIconPicker, Input } from '@/shared/components';
+import { useAppStore } from '@/stores/useAppStore';
 import { useEcoSaveStore } from '@/stores/useEcoSaveStore';
+import {
+  DEFAULT_AREA_NAME,
+  DEFAULT_USER_COORDS,
+  useMarketplaceStore,
+} from '@/stores/useMarketplaceStore';
+import { usePantryStore, type PantryItem } from '@/stores/usePantryStore';
 
-const step4Schema = z.object({
-  title: z.string().trim().min(4, 'Vui lòng nhập tên món tối thiểu 4 ký tự'),
-  description: z.string().trim().min(8, 'Vui lòng mô tả ngắn tối thiểu 8 ký tự'),
+const step1Schema = z.object({
+  title: z.string().trim().min(3, 'Vui lòng nhập tên món tối thiểu 3 ký tự'),
+  description: z.string().trim().min(6, 'Vui lòng mô tả ngắn tối thiểu 6 ký tự'),
 });
 
-const step6Schema = z.object({
+const step2PriceSchema = z.object({
   originalPrice: z.string().refine((val) => Number(val) > 0, 'Giá gốc phải lớn hơn 0'),
   rescuePrice: z.string().refine((val) => Number(val) >= 0, 'Giá giải cứu không hợp lệ'),
 });
 
-const step8Schema = z.object({
-  pickupAddress: z.string().trim().min(6, 'Vui lòng nhập địa chỉ nhận đồ rõ ràng'),
+const step3AddressSchema = z.object({
+  pickupAddress: z.string().trim().min(5, 'Vui lòng nhập địa chỉ nhận đồ rõ ràng'),
 });
 
 const CONDITION_TAGS = [
@@ -47,7 +63,7 @@ const CONDITION_TAGS = [
   'Hữu cơ sạch',
   'Thuần chay',
   'Bảo quản mát',
-  'Dư tiệc sạch',
+  'Cần dùng sớm',
 ];
 
 const PICKUP_WINDOWS = [
@@ -57,32 +73,101 @@ const PICKUP_WINDOWS = [
   '20:30 – 21:30',
 ];
 
-const STEP_LABELS: Record<number, { code: string; title: string }> = {
-  1: { code: 'D01', title: 'Tạo bài đăng giải cứu' },
-  2: { code: 'D02', title: 'Chọn hình thức chia sẻ' },
-  3: { code: 'D03', title: 'Tải ảnh thực phẩm' },
-  4: { code: 'D04', title: 'Nhập tên & Mô tả' },
-  5: { code: 'D05', title: 'Thiết lập số lượng suất' },
-  6: { code: 'D06', title: 'Thiết lập giá bán' },
-  7: { code: 'D07', title: 'Chọn khung giờ nhận' },
-  8: { code: 'D08', title: 'Chọn địa điểm nhận' },
-  9: { code: 'D09', title: 'Xem trước bài đăng' },
-  10: { code: 'D10', title: 'Đăng bài thành công' },
+const STEP_TITLES: Record<number, string> = {
+  1: 'Chọn món & Hình thức',
+  2: 'Ảnh, Số lượng & Giá',
+  3: 'Khung giờ & Địa điểm nhận',
+  4: 'Xem trước & Đăng bài',
+  5: 'Đăng bài thành công',
 };
 
+type ItemSourceMode = 'pantry' | 'manual';
+
 export default function PostScreen() {
+  'use no memo';
   const router = useRouter();
   const insets = useSafeAreaInsets();
+
   const draft = useEcoSaveStore((s) => s.draft);
   const updateDraft = useEcoSaveStore((s) => s.updateDraft);
   const resetDraft = useEcoSaveStore((s) => s.resetDraft);
   const createListing = useEcoSaveStore((s) => s.createListing);
 
+  const pantryItems = usePantryStore((s) => s.items);
+  const hydratePantry = usePantryStore((s) => s.hydratePantry);
+  const currentUser = useAppStore((s) => s.currentUser);
+  const marketplaceAddress = useMarketplaceStore((s) => s.manualAddress);
+  const marketplaceCoords = useMarketplaceStore((s) => s.userCoords);
+  const marketplaceController = useMarketplaceController();
+
+  const defaultAddress =
+    currentUser?.address?.trim() ||
+    marketplaceAddress?.trim() ||
+    DEFAULT_AREA_NAME;
+  const defaultCoords = marketplaceCoords ?? DEFAULT_USER_COORDS;
+
   const [step, setStep] = useState<number>(1);
+  const [sourceMode, setSourceMode] = useState<ItemSourceMode>('pantry');
+  const [selectedPantryId, setSelectedPantryId] = useState<string | null>(
+    draft.pantryItemId ?? null
+  );
+  const [manualIconPicked, setManualIconPicked] = useState<boolean>(false);
   const [stepError, setStepError] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [uploadingPhoto, setUploadingPhoto] = useState<boolean>(false);
   const [uploadNotice, setUploadNotice] = useState<string>('');
+  const [fetchingGps, setFetchingGps] = useState<boolean>(false);
+
+  useEffect(() => {
+    void hydratePantry();
+  }, [hydratePantry]);
+
+  const sortedPantry = useMemo(
+    () => [...pantryItems].sort((a, b) => a.expiryDays - b.expiryDays),
+    [pantryItems]
+  );
+
+  const { control, getValues, setValue, reset } = useForm<CreateListingDraft>({
+    defaultValues: {
+      ...draft,
+      pickupAddress: defaultAddress,
+      latitude: draft.latitude ?? defaultCoords.latitude,
+      longitude: draft.longitude ?? defaultCoords.longitude,
+      icon: draft.icon || 'other',
+      category: draft.category || 'Bánh mì',
+    },
+  });
+
+  const watched = useWatch({ control });
+  const values: CreateListingDraft = { ...draft, ...watched };
+  const selectedIcon = resolveFoodIcon(values.icon, undefined, values.title);
+  const stepTitle = STEP_TITLES[step] ?? STEP_TITLES[1];
+
+  const handleSelectPantryItem = (item: PantryItem) => {
+    const iconOpt = resolveFoodIcon(item.icon, item.iconName, item.name);
+    const suggestedQty = Math.max(1, Math.min(30, Math.round(item.quantity) || 1));
+    setSelectedPantryId(item.id);
+    setValue('pantryItemId', item.id);
+    setValue('title', item.name);
+    setValue('icon', iconOpt.key);
+    setValue('category', item.category || iconOpt.defaultCategory);
+    setValue('quantity', suggestedQty);
+    setValue(
+      'description',
+      `${item.name} từ tủ lạnh nhà mình (${item.quantity} ${item.unit}, HSD còn ${item.expiryDays} ngày). Còn tươi, ưu tiên nhận trong ngày.`
+    );
+    setValue('conditionTag', item.expiryDays <= 2 ? 'Cần dùng sớm' : 'Bảo quản mát');
+    setStepError('');
+  };
+
+  const handleSwitchMode = (mode: ItemSourceMode) => {
+    setSourceMode(mode);
+    setStepError('');
+    if (mode === 'manual') {
+      setSelectedPantryId(null);
+      setValue('pantryItemId', undefined);
+    }
+  };
 
   const handlePickAndUpload = async (source: 'library' | 'camera') => {
     setUploadNotice('');
@@ -105,21 +190,23 @@ export default function PostScreen() {
         source === 'camera'
           ? await ImagePicker.launchCameraAsync({
               mediaTypes: ['images'],
-              quality: 0.8,
+              quality: 0.7,
+              base64: true,
             })
           : await ImagePicker.launchImageLibraryAsync({
               mediaTypes: ['images'],
-              quality: 0.8,
+              quality: 0.7,
+              base64: true,
             });
 
-      if (result.canceled || !result.assets[0]) return;
+      const asset = result.assets?.[0];
+      if (result.canceled || !asset) return;
 
-      const localUri = result.assets[0].uri;
-      setValue('imageUrl', localUri);
+      setValue('imageUrl', asset.uri);
       setUploadingPhoto(true);
 
       const uploaded = await ecosaveApi.uploadImageToCloudinary(
-        localUri,
+        { uri: asset.uri, base64: asset.base64, mimeType: asset.mimeType },
         'listings'
       );
       setUploadingPhoto(false);
@@ -129,9 +216,7 @@ export default function PostScreen() {
         updateDraft({ imageUrl: uploaded.url });
         setUploadNotice('Đã tải ảnh lên Cloudinary thành công!');
       } else {
-        setUploadNotice(
-          'Chưa kết nối được server — đang dùng tạm ảnh cục bộ trên thiết bị.'
-        );
+        setUploadNotice('Chưa tải được lên Cloudinary — đang dùng ảnh tạm trên thiết bị.');
       }
     } catch {
       setUploadingPhoto(false);
@@ -139,38 +224,50 @@ export default function PostScreen() {
     }
   };
 
-  const { control, getValues, setValue, reset } =
-    useForm<CreateListingDraft>({
-      defaultValues: draft,
-    });
-
-  const watched = useWatch({ control });
-  const values: CreateListingDraft = { ...draft, ...watched };
-  const stepMeta = STEP_LABELS[step] ?? STEP_LABELS[1];
+  const handleUseCurrentGps = async () => {
+    setStepError('');
+    setFetchingGps(true);
+    try {
+      const ok = await marketplaceController.requestLocationAccess();
+      if (ok) {
+        const latest = useMarketplaceStore.getState();
+        setValue('pickupAddress', latest.manualAddress);
+        setValue('latitude', latest.userCoords.latitude);
+        setValue('longitude', latest.userCoords.longitude);
+        updateDraft({
+          pickupAddress: latest.manualAddress,
+          latitude: latest.userCoords.latitude,
+          longitude: latest.userCoords.longitude,
+        });
+      }
+    } finally {
+      setFetchingGps(false);
+    }
+  };
 
   const syncAndGoNext = () => {
     setStepError('');
     const current = getValues();
     updateDraft(current);
 
-    if (step === 4) {
-      const parsed = step4Schema.safeParse({
+    if (step === 1) {
+      const parsed = step1Schema.safeParse({
         title: current.title,
         description: current.description,
       });
       if (!parsed.success) {
-        setStepError(parsed.error.issues[0]?.message ?? 'Thông tin chưa hợp lệ');
+        setStepError(parsed.error.issues[0]?.message ?? 'Vui lòng chọn hoặc nhập thông tin món ăn.');
         return;
       }
     }
 
-    if (step === 6 && current.shareType !== 'free') {
-      const parsed = step6Schema.safeParse({
+    if (step === 2 && current.shareType !== 'free') {
+      const parsed = step2PriceSchema.safeParse({
         originalPrice: current.originalPrice,
         rescuePrice: current.rescuePrice,
       });
       if (!parsed.success) {
-        setStepError(parsed.error.issues[0]?.message ?? 'Giá chưa hợp lệ');
+        setStepError(parsed.error.issues[0]?.message ?? 'Giá chưa hợp lệ.');
         return;
       }
       if (Number(current.rescuePrice) >= Number(current.originalPrice)) {
@@ -179,17 +276,17 @@ export default function PostScreen() {
       }
     }
 
-    if (step === 8) {
-      const parsed = step8Schema.safeParse({
+    if (step === 3) {
+      const parsed = step3AddressSchema.safeParse({
         pickupAddress: current.pickupAddress,
       });
       if (!parsed.success) {
-        setStepError(parsed.error.issues[0]?.message ?? 'Thiếu địa chỉ nhận');
+        setStepError(parsed.error.issues[0]?.message ?? 'Thiếu địa chỉ nhận.');
         return;
       }
     }
 
-    setStep((prev) => Math.min(prev + 1, 10));
+    setStep((prev) => Math.min(prev + 1, 5));
   };
 
   const goBackStep = () => {
@@ -199,18 +296,53 @@ export default function PostScreen() {
   };
 
   const handlePublish = async () => {
+    setStepError('');
     setSubmitting(true);
     const current = getValues();
-    updateDraft(current);
-    await createListing(current);
-    setSubmitting(false);
-    setStep(10);
+    const payloadDraft: CreateListingDraft = {
+      ...current,
+      pickupAddress: current.pickupAddress.trim() || defaultAddress,
+      latitude: current.latitude ?? defaultCoords.latitude,
+      longitude: current.longitude ?? defaultCoords.longitude,
+      icon: current.icon || 'other',
+      category: current.category || selectedIcon.defaultCategory,
+    };
+    updateDraft(payloadDraft);
+    try {
+      await createListing(payloadDraft);
+      if (payloadDraft.pantryItemId) {
+        void hydratePantry();
+      }
+      void marketplaceController.syncNearbyListings({
+        latitude: payloadDraft.latitude,
+        longitude: payloadDraft.longitude,
+        areaName: payloadDraft.pickupAddress,
+        force: false,
+      });
+      setStep(5);
+    } catch (error) {
+      console.error('[Post] publish failed:', error);
+      setStepError(
+        error instanceof Error
+          ? `Không thể đăng bài lên máy chủ: ${error.message}`
+          : 'Không thể đăng bài lên máy chủ. Vui lòng thử lại.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleStartNew = () => {
     resetDraft();
-    reset(useEcoSaveStore.getState().draft);
+    setSelectedPantryId(null);
+    setManualIconPicked(false);
     setStepError('');
+    reset({
+      ...useEcoSaveStore.getState().draft,
+      pickupAddress: defaultAddress,
+      latitude: defaultCoords.latitude,
+      longitude: defaultCoords.longitude,
+    });
     setStep(1);
   };
 
@@ -224,182 +356,577 @@ export default function PostScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <YStack flex={1}>
-        {/* Top Bar with D11 & D22 shortcuts */}
-        <XStack style={styles.topBar}>
-          <YStack flex={1}>
-            <AppText variant="subhead" color="text" weight="700" numberOfLines={1}>
-              Đăng tin giải cứu
-            </AppText>
-            <AppText variant="caption" color="primaryDark" weight="700" numberOfLines={1}>
-              {`${stepMeta.code} • Bước ${step}/10 — ${stepMeta.title}`}
-            </AppText>
-          </YStack>
-
-          <XStack gap={8} style={styles.inlineCenter}>
-            <Pressable
-              onPress={() => router.push('/post/my-listings' as Href)}
-              style={styles.headerChip}
-              accessibilityRole="button"
-            >
-              <Ionicons name="list-outline" size={15} color={colors.primaryDark} />
+      <KeyboardAvoidingView
+        style={styles.flex1}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <YStack flex={1}>
+          {/* Header */}
+          <XStack style={styles.topBar}>
+            <YStack flex={1}>
+              <AppText variant="subhead" color="text" weight="700" numberOfLines={1}>
+                Đăng tin giải cứu
+              </AppText>
               <AppText variant="caption" color="primaryDark" weight="700" numberOfLines={1}>
-                Tin của tôi
+                {step <= 4 ? `Bước ${step}/4 — ${stepTitle}` : stepTitle}
               </AppText>
-            </Pressable>
-
-            <Pressable
-              onPress={() => router.push('/orders/scan-qr' as Href)}
-              style={styles.qrChip}
-              accessibilityRole="button"
-            >
-              <Ionicons name="qr-code-outline" size={15} color={colors.white} />
-              <AppText variant="caption" color="white" weight="700" numberOfLines={1}>
-                Quét QR
-              </AppText>
-            </Pressable>
-          </XStack>
-        </XStack>
-
-        {/* Progress Bar */}
-        <View style={styles.progressTrack}>
-          <View style={[styles.progressFill, { width: `${step * 10}%` }]} />
-        </View>
-
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={[
-            styles.scrollContent,
-            { paddingBottom: Math.max(insets.bottom, 16) + 96 },
-          ]}
-        >
-          {/* D01 — Create Listing Landing */}
-          {step === 1 ? (
-            <YStack gap={14}>
-              <View style={styles.heroCard}>
-                <View style={styles.heroPill}>
-                  <Ionicons name="leaf" size={14} color={colors.white} />
-                  <AppText variant="caption" color="white" weight="700" numberOfLines={1}>
-                    Cộng đồng EcoSave
-                  </AppText>
-                </View>
-                <AppText variant="h2" color="white" style={styles.heroNumber}>
-                  45,280+ bữa ăn
-                </AppText>
-                <AppText variant="body" color="white" style={styles.heroDesc}>
-                  Đã được chia sẻ và giải cứu kịp thời thay vì bị lãng phí. Đăng tin chỉ mất chưa tới 60 giây!
-                </AppText>
-              </View>
-
-              <View style={styles.card}>
-                <AppText variant="subhead" color="text" weight="700">
-                  3 Cam kết chia sẻ thực phẩm sạch
-                </AppText>
-                {[
-                  {
-                    title: 'Vệ sinh là trên hết',
-                    desc: 'Thực phẩm được bảo quản sạch sẽ, đóng gói cẩn thận trước khi giao.',
-                  },
-                  {
-                    title: 'Minh bạch hạn dùng',
-                    desc: 'Mô tả rõ tình trạng, ngày chế biến và khuyến nghị sử dụng.',
-                  },
-                  {
-                    title: 'Giữ hẹn chu đáo',
-                    desc: 'Xác nhận yêu cầu nhanh và giao đúng khung giờ đã đăng.',
-                  },
-                ].map((rule) => (
-                  <XStack key={rule.title} gap={10} style={styles.ruleRow}>
-                    <Ionicons
-                      name="checkmark-circle"
-                      size={20}
-                      color={colors.primary}
-                    />
-                    <YStack flex={1} gap={2}>
-                      <AppText variant="body" color="text" weight="700">
-                        {rule.title}
-                      </AppText>
-                      <AppText variant="caption" color="textMuted">
-                        {rule.desc}
-                      </AppText>
-                    </YStack>
-                  </XStack>
-                ))}
-              </View>
             </YStack>
-          ) : null}
 
-          {/* D02 — Choose Share Type */}
-          {step === 2 ? (
-            <YStack gap={12}>
-              <AppText variant="subhead" color="text" weight="700">
-                Bạn muốn chia sẻ theo hình thức nào?
-              </AppText>
-              {(
-                [
-                  {
-                    key: 'free',
-                    title: 'Cho tặng thực phẩm miễn phí (0đ)',
-                    desc: 'Chia sẻ đồ dư sạch sẽ tới hàng xóm, sinh viên & cộng đồng quanh bạn.',
-                    badge: '+50 EcoPoints',
-                    icon: 'gift-outline',
-                  },
-                  {
-                    key: 'discount',
-                    title: 'Bán giải cứu giảm 50% – 70%',
-                    desc: 'Phù hợp tiệm bánh, quán ăn thanh lý suất ngon cuối ngày.',
-                    badge: 'Thu hồi vốn nhanh',
-                    icon: 'flash-outline',
-                  },
-                  {
-                    key: 'surprise_bag',
-                    title: 'Túi Mù bất ngờ (Surprise Bag)',
-                    desc: 'Gom nhiều món dư trong ngày thành túi bất ngờ giá hời.',
-                    badge: 'Được yêu thích',
-                    icon: 'bag-handle-outline',
-                  },
-                ] as {
-                  key: ListingShareType;
-                  title: string;
-                  desc: string;
-                  badge: string;
-                  icon: keyof typeof Ionicons.glyphMap;
-                }[]
-              ).map((option) => {
-                const active = values.shareType === option.key;
-                return (
+            <XStack gap={8} style={styles.inlineCenter}>
+              <Pressable
+                onPress={() => router.push('/post/my-listings' as Href)}
+                style={styles.headerChip}
+                accessibilityRole="button"
+              >
+                <Ionicons name="list-outline" size={15} color={colors.primaryDark} />
+                <AppText variant="caption" color="primaryDark" weight="700" numberOfLines={1}>
+                  Tin của tôi
+                </AppText>
+              </Pressable>
+
+              <Pressable
+                onPress={() => router.push('/orders/scan-qr' as Href)}
+                style={styles.qrChip}
+                accessibilityRole="button"
+              >
+                <Ionicons name="qr-code-outline" size={15} color={colors.white} />
+                <AppText variant="caption" color="white" weight="700" numberOfLines={1}>
+                  Quét QR
+                </AppText>
+              </Pressable>
+            </XStack>
+          </XStack>
+
+          {/* Progress Bar */}
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressFill, { width: `${Math.min(step, 4) * 25}%` }]} />
+          </View>
+
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={[
+              styles.scrollContent,
+              { paddingBottom: Math.max(insets.bottom, 16) + 96 },
+            ]}
+          >
+            {/* Bước 1: Nguồn món ăn (Tủ lạnh / Tự nhập) + Hình thức chia sẻ */}
+            {step === 1 ? (
+              <YStack gap={14}>
+                <XStack style={styles.segmentWrap}>
                   <Pressable
-                    key={option.key}
-                    onPress={() => setValue('shareType', option.key)}
-                    style={[styles.choiceCard, active && styles.choiceCardActive]}
+                    onPress={() => handleSwitchMode('pantry')}
+                    style={[
+                      styles.segmentBtn,
+                      sourceMode === 'pantry' && styles.segmentBtnActive,
+                    ]}
                     accessibilityRole="button"
                   >
-                    <View
-                      style={[
-                        styles.choiceIconBox,
-                        active && styles.choiceIconBoxActive,
-                      ]}
+                    <Ionicons
+                      name="snow-outline"
+                      size={16}
+                      color={sourceMode === 'pantry' ? colors.white : colors.primaryDark}
+                    />
+                    <AppText
+                      variant="caption"
+                      color={sourceMode === 'pantry' ? 'white' : 'primaryDark'}
+                      weight="700"
+                      numberOfLines={1}
                     >
-                      <Ionicons
-                        name={option.icon}
-                        size={22}
-                        color={active ? colors.white : colors.primaryDark}
-                      />
-                    </View>
-                    <YStack flex={1} gap={4}>
-                      <XStack style={styles.spaceBetween}>
-                        <AppText
-                          variant="body"
-                          color="text"
-                          weight="700"
-                          style={styles.flex1}
-                        >
-                          {option.title}
+                      Chọn từ Tủ lạnh
+                    </AppText>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => handleSwitchMode('manual')}
+                    style={[
+                      styles.segmentBtn,
+                      sourceMode === 'manual' && styles.segmentBtnActive,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons
+                      name="create-outline"
+                      size={16}
+                      color={sourceMode === 'manual' ? colors.white : colors.primaryDark}
+                    />
+                    <AppText
+                      variant="caption"
+                      color={sourceMode === 'manual' ? 'white' : 'primaryDark'}
+                      weight="700"
+                      numberOfLines={1}
+                    >
+                      Tự nhập món mới
+                    </AppText>
+                  </Pressable>
+                </XStack>
+
+                {sourceMode === 'pantry' ? (
+                  <YStack gap={10}>
+                    <AppText variant="subhead" color="text" weight="700">
+                      Món đang có trong tủ lạnh (ưu tiên sắp hết hạn)
+                    </AppText>
+
+                    {sortedPantry.length === 0 ? (
+                      <View style={styles.emptyCard}>
+                        <Ionicons name="basket-outline" size={32} color={colors.textMuted} />
+                        <AppText variant="body" color="text" weight="600" align="center">
+                          Tủ lạnh của bạn đang trống
                         </AppText>
-                      </XStack>
-                      <AppText variant="caption" color="textMuted">
-                        {option.desc}
+                        <AppText variant="caption" color="textMuted" align="center">
+                          Hãy tự nhập thông tin món ăn mới để đăng chia sẻ ngay.
+                        </AppText>
+                        <Button
+                          label="Tự nhập món mới"
+                          variant="outline"
+                          onPress={() => handleSwitchMode('manual')}
+                        />
+                      </View>
+                    ) : (
+                      sortedPantry.map((item) => {
+                        const active = selectedPantryId === item.id;
+                        const iconOpt = resolveFoodIcon(item.icon, item.iconName, item.name);
+                        const isUrgent = item.expiryDays <= 2;
+                        return (
+                          <Pressable
+                            key={item.id}
+                            onPress={() => handleSelectPantryItem(item)}
+                            style={[styles.pantryCard, active && styles.pantryCardActive]}
+                            accessibilityRole="button"
+                          >
+                            <View style={styles.pantryEmojiBox}>
+                              <Text style={styles.pantryEmoji}>{iconOpt.emoji}</Text>
+                            </View>
+                            <YStack flex={1} gap={2}>
+                              <AppText variant="body" color="text" weight="700" numberOfLines={1}>
+                                {item.name}
+                              </AppText>
+                              <AppText variant="caption" color="textMuted" numberOfLines={1}>
+                                {`${item.quantity} ${item.unit} • ${item.category}`}
+                              </AppText>
+                            </YStack>
+                            <View
+                              style={[
+                                styles.expiryBadge,
+                                isUrgent ? styles.expiryBadgeUrgent : styles.expiryBadgeNormal,
+                              ]}
+                            >
+                              <AppText
+                                variant="caption"
+                                color={isUrgent ? 'white' : 'primaryDark'}
+                                weight="700"
+                                numberOfLines={1}
+                              >
+                                {`Còn ${item.expiryDays} ngày`}
+                              </AppText>
+                            </View>
+                          </Pressable>
+                        );
+                      })
+                    )}
+                  </YStack>
+                ) : null}
+
+                {/* Editable Dish Info (always visible in manual mode, or after choosing pantry item) */}
+                {sourceMode === 'manual' || selectedPantryId ? (
+                  <YStack gap={12} style={styles.card}>
+                    <AppText variant="subhead" color="text" weight="700">
+                      {sourceMode === 'pantry'
+                        ? 'Thông tin đã điền sẵn (có thể sửa)'
+                        : 'Thông tin món ăn mới'}
+                    </AppText>
+
+                    <Controller
+                      control={control}
+                      name="title"
+                      render={({ field: { value, onChange } }) => (
+                        <Input
+                          label="Tên món / Combo *"
+                          value={value}
+                          onChangeText={(next) => {
+                            onChange(next);
+                            if (sourceMode === 'manual' && !manualIconPicked) {
+                              const suggested = suggestFoodIconKey(next);
+                              setValue('icon', suggested);
+                              setValue('category', resolveFoodIcon(suggested).defaultCategory);
+                            }
+                          }}
+                          placeholder="VD: Cá hồi phi lê, Hộp bánh ngọt cuối ngày..."
+                        />
+                      )}
+                    />
+
+                    <FoodIconPicker
+                      compact
+                      label="Biểu tượng món ăn"
+                      value={selectedIcon.key}
+                      onChange={(nextKey: FoodIconKey) => {
+                        setManualIconPicked(true);
+                        setValue('icon', nextKey);
+                        setValue('category', resolveFoodIcon(nextKey).defaultCategory);
+                      }}
+                    />
+
+                    <Controller
+                      control={control}
+                      name="description"
+                      render={({ field: { value, onChange } }) => (
+                        <Input
+                          label="Mô tả ngắn & hạn dùng *"
+                          value={value}
+                          onChangeText={onChange}
+                          placeholder="Nêu rõ độ tươi, số lượng và thời gian nên dùng..."
+                          multiline
+                        />
+                      )}
+                    />
+
+                    <View style={styles.wrapChips}>
+                      {CONDITION_TAGS.map((tag) => {
+                        const active = values.conditionTag === tag;
+                        return (
+                          <Pressable
+                            key={tag}
+                            onPress={() => setValue('conditionTag', tag)}
+                            style={[styles.chip, active && styles.chipActive]}
+                            accessibilityRole="button"
+                          >
+                            <AppText
+                              variant="caption"
+                              color={active ? 'white' : 'text'}
+                              weight="600"
+                              numberOfLines={1}
+                            >
+                              {tag}
+                            </AppText>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </YStack>
+                ) : null}
+
+                {/* Share Type Selector */}
+                <YStack gap={8}>
+                  <AppText variant="subhead" color="text" weight="700">
+                    Hình thức chia sẻ
+                  </AppText>
+                  <XStack gap={8}>
+                    {(
+                      [
+                        { key: 'free', label: 'Tặng 0đ', icon: 'gift-outline' },
+                        { key: 'discount', label: 'Giảm giá', icon: 'flash-outline' },
+                        { key: 'surprise_bag', label: 'Túi mù', icon: 'bag-handle-outline' },
+                      ] as {
+                        key: ListingShareType;
+                        label: string;
+                        icon: keyof typeof Ionicons.glyphMap;
+                      }[]
+                    ).map((opt) => {
+                      const active = values.shareType === opt.key;
+                      return (
+                        <Pressable
+                          key={opt.key}
+                          onPress={() => setValue('shareType', opt.key)}
+                          style={[
+                            styles.shareTypeTile,
+                            active && styles.shareTypeTileActive,
+                          ]}
+                          accessibilityRole="button"
+                        >
+                          <Ionicons
+                            name={opt.icon}
+                            size={20}
+                            color={active ? colors.white : colors.primaryDark}
+                          />
+                          <AppText
+                            variant="caption"
+                            color={active ? 'white' : 'text'}
+                            weight="700"
+                            numberOfLines={1}
+                          >
+                            {opt.label}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                  </XStack>
+                </YStack>
+              </YStack>
+            ) : null}
+
+            {/* Bước 2: Ảnh, Số lượng & Giá */}
+            {step === 2 ? (
+              <YStack gap={14}>
+                <View style={styles.photoPreviewBox}>
+                  <Image
+                    source={{ uri: values.imageUrl }}
+                    style={styles.photoPreview}
+                  />
+                  {uploadingPhoto ? (
+                    <View style={styles.uploadOverlay}>
+                      <ActivityIndicator size="large" color={colors.white} />
+                      <AppText variant="caption" color="white" weight="700">
+                        Đang tải ảnh lên Cloudinary...
                       </AppText>
+                    </View>
+                  ) : null}
+                  <View style={styles.photoTag}>
+                    <Ionicons name="cloud-upload-outline" size={14} color={colors.white} />
+                    <AppText variant="caption" color="white" weight="700" numberOfLines={1}>
+                      {values.imageUrl.includes('res.cloudinary.com')
+                        ? 'Đã lưu Cloudinary'
+                        : 'Ảnh bìa tin đăng'}
+                    </AppText>
+                  </View>
+                </View>
+
+                <XStack gap={10}>
+                  <Button
+                    label="Chọn từ thư viện"
+                    variant="primary"
+                    disabled={uploadingPhoto}
+                    onPress={() => {
+                      void handlePickAndUpload('library');
+                    }}
+                    style={styles.flex1}
+                  />
+                  <Button
+                    label="Chụp ảnh"
+                    variant="outline"
+                    disabled={uploadingPhoto}
+                    onPress={() => {
+                      void handlePickAndUpload('camera');
+                    }}
+                    style={styles.flex1}
+                  />
+                </XStack>
+
+                {uploadNotice ? (
+                  <View style={styles.impactNotice}>
+                    <Ionicons name="information-circle" size={18} color={colors.primaryDark} />
+                    <AppText variant="caption" color="primaryDark" weight="600" style={styles.flex1}>
+                      {uploadNotice}
+                    </AppText>
+                  </View>
+                ) : null}
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={styles.thumbScroll}
+                  contentContainerStyle={styles.thumbScrollContent}
+                >
+                  {LISTING_PRESET_IMAGES.map((img) => {
+                    const active = values.imageUrl === img.url;
+                    return (
+                      <Pressable
+                        key={img.url}
+                        onPress={() => setValue('imageUrl', img.url)}
+                        style={[styles.presetThumbCard, active && styles.presetThumbActive]}
+                        accessibilityRole="button"
+                      >
+                        <Image source={{ uri: img.url }} style={styles.presetThumbImg} />
+                        <AppText
+                          variant="caption"
+                          color={active ? 'primaryDark' : 'text'}
+                          weight="600"
+                          numberOfLines={1}
+                        >
+                          {img.label}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                <View style={styles.stepperCard}>
+                  <Pressable
+                    onPress={() =>
+                      setValue('quantity', Math.max(1, values.quantity - 1))
+                    }
+                    style={styles.stepCircleBtn}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons name="remove" size={24} color={colors.text} />
+                  </Pressable>
+
+                  <YStack style={styles.stepperCenter}>
+                    <AppText variant="h2" color="primaryDark">
+                      {String(values.quantity)}
+                    </AppText>
+                    <AppText variant="caption" color="textMuted" numberOfLines={1}>
+                      suất chia sẻ
+                    </AppText>
+                  </YStack>
+
+                  <Pressable
+                    onPress={() =>
+                      setValue('quantity', Math.min(30, values.quantity + 1))
+                    }
+                    style={styles.stepCircleBtnPrimary}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons name="add" size={24} color={colors.white} />
+                  </Pressable>
+                </View>
+
+                {values.shareType === 'free' ? (
+                  <View style={styles.freeConfirmCard}>
+                    <Ionicons name="gift" size={28} color={colors.info} />
+                    <AppText variant="subhead" color="info" weight="700">
+                      Chia sẻ miễn phí (0đ)
+                    </AppText>
+                    <AppText variant="caption" color="textMuted" align="center">
+                      {`Ước tính giảm ${(values.quantity * 1.3).toFixed(1)} kg CO₂e và nhận +50 EcoPoints.`}
+                    </AppText>
+                  </View>
+                ) : (
+                  <YStack gap={12}>
+                    <Controller
+                      control={control}
+                      name="originalPrice"
+                      render={({ field: { value, onChange } }) => (
+                        <Input
+                          label="Giá bán gốc (VNĐ)"
+                          value={value}
+                          onChangeText={onChange}
+                          keyboardType="numeric"
+                          placeholder="VD: 85000"
+                        />
+                      )}
+                    />
+                    <Controller
+                      control={control}
+                      name="rescuePrice"
+                      render={({ field: { value, onChange } }) => (
+                        <Input
+                          label="Giá giải cứu (VNĐ)"
+                          value={value}
+                          onChangeText={onChange}
+                          keyboardType="numeric"
+                          placeholder="VD: 29000"
+                        />
+                      )}
+                    />
+                    <View style={styles.impactNotice}>
+                      <Ionicons name="pricetag" size={18} color={colors.primaryDark} />
+                      <AppText variant="caption" color="primaryDark" weight="700" style={styles.flex1}>
+                        {discountPct > 0
+                          ? `Mức giảm: -${discountPct}% (${formatVnd(rescueNum)} so với ${formatVnd(origNum)})`
+                          : 'Giá giải cứu cần thấp hơn giá gốc.'}
+                      </AppText>
+                    </View>
+                  </YStack>
+                )}
+              </YStack>
+            ) : null}
+
+            {/* Bước 3: Khung giờ & Địa điểm nhận */}
+            {step === 3 ? (
+              <YStack gap={14}>
+                <AppText variant="subhead" color="text" weight="700">
+                  Khung giờ nhận hôm nay
+                </AppText>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={styles.horizontalRow}
+                  contentContainerStyle={styles.horizontalContent}
+                >
+                  {PICKUP_WINDOWS.map((slot) => {
+                    const active = values.pickupSlot === slot;
+                    return (
+                      <Pressable
+                        key={slot}
+                        onPress={() => setValue('pickupSlot', slot)}
+                        style={[styles.slotChip, active && styles.slotChipActive]}
+                        accessibilityRole="button"
+                      >
+                        <AppText
+                          variant="caption"
+                          color={active ? 'white' : 'text'}
+                          weight="700"
+                          numberOfLines={1}
+                        >
+                          {slot}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                <Controller
+                  control={control}
+                  name="pickupSlot"
+                  render={({ field: { value, onChange } }) => (
+                    <Input
+                      label="Hoặc tùy chỉnh khung giờ"
+                      value={value}
+                      onChangeText={onChange}
+                      placeholder="VD: 18:00 – 19:30"
+                    />
+                  )}
+                />
+
+                <Controller
+                  control={control}
+                  name="pickupAddress"
+                  render={({ field: { value, onChange } }) => (
+                    <Input
+                      label="Địa điểm nhận *"
+                      value={value}
+                      onChangeText={onChange}
+                      placeholder="VD: Ngũ Hành Sơn, Đà Nẵng"
+                    />
+                  )}
+                />
+
+                <Button
+                  label={
+                    fetchingGps
+                      ? 'Đang lấy vị trí GPS...'
+                      : 'Dùng vị trí GPS hiện tại'
+                  }
+                  variant="outline"
+                  loading={fetchingGps}
+                  disabled={fetchingGps}
+                  onPress={() => {
+                    void handleUseCurrentGps();
+                  }}
+                />
+
+                <Controller
+                  control={control}
+                  name="pickupNotes"
+                  render={({ field: { value, onChange } }) => (
+                    <Input
+                      label="Lưu ý cho người nhận"
+                      value={value}
+                      onChangeText={onChange}
+                      placeholder="VD: Nhận tại sảnh / quầy EcoSave, mang túi vải..."
+                      multiline
+                    />
+                  )}
+                />
+              </YStack>
+            ) : null}
+
+            {/* Bước 4: Xem trước & Đăng bài */}
+            {step === 4 ? (
+              <YStack gap={14}>
+                <AppText variant="subhead" color="text" weight="700">
+                  Xem trước bài đăng của bạn
+                </AppText>
+
+                <View style={styles.previewCard}>
+                  <Image
+                    source={{ uri: values.imageUrl }}
+                    style={styles.previewImg}
+                  />
+                  <YStack p={16} gap={8}>
+                    <XStack style={styles.spaceBetween}>
                       <View style={styles.inlineBadge}>
                         <AppText
                           variant="caption"
@@ -407,495 +934,129 @@ export default function PostScreen() {
                           weight="700"
                           numberOfLines={1}
                         >
-                          {option.badge}
+                          {values.shareType === 'free'
+                            ? 'Miễn phí 0đ'
+                            : values.shareType === 'surprise_bag'
+                              ? `Túi mù -${discountPct}%`
+                              : `Giảm -${discountPct}%`}
                         </AppText>
                       </View>
-                    </YStack>
-                  </Pressable>
-                );
-              })}
-            </YStack>
-          ) : null}
-
-          {/* D03 — Upload Photo */}
-          {step === 3 ? (
-            <YStack gap={14}>
-              <AppText variant="subhead" color="text" weight="700">
-                Chọn hình ảnh thực tế của món ăn
-              </AppText>
-
-              <View style={styles.photoPreviewBox}>
-                <Image
-                  source={{ uri: values.imageUrl }}
-                  style={styles.photoPreview}
-                />
-                {uploadingPhoto ? (
-                  <View style={styles.uploadOverlay}>
-                    <ActivityIndicator size="large" color={colors.white} />
-                    <AppText variant="caption" color="white" weight="700">
-                      Đang tải ảnh lên Cloudinary...
-                    </AppText>
-                  </View>
-                ) : null}
-                <View style={styles.photoTag}>
-                  <Ionicons name="cloud-upload-outline" size={14} color={colors.white} />
-                  <AppText variant="caption" color="white" weight="700" numberOfLines={1}>
-                    {values.imageUrl.includes('res.cloudinary.com')
-                      ? 'Đã lưu Cloudinary'
-                      : 'Ảnh bìa tin đăng'}
-                  </AppText>
-                </View>
-              </View>
-
-              <XStack gap={10}>
-                <Button
-                  label="Chọn từ thư viện"
-                  variant="primary"
-                  disabled={uploadingPhoto}
-                  onPress={() => handlePickAndUpload('library')}
-                  style={styles.flex1}
-                />
-                <Button
-                  label="Chụp ảnh"
-                  variant="outline"
-                  disabled={uploadingPhoto}
-                  onPress={() => handlePickAndUpload('camera')}
-                  style={styles.flex1}
-                />
-              </XStack>
-
-              {uploadNotice ? (
-                <View style={styles.impactNotice}>
-                  <Ionicons name="information-circle" size={18} color={colors.primaryDark} />
-                  <AppText variant="caption" color="primaryDark" weight="600" style={styles.flex1}>
-                    {uploadNotice}
-                  </AppText>
-                </View>
-              ) : null}
-
-              <AppText variant="caption" color="textMuted">
-                Hoặc chọn nhanh ảnh mẫu (dùng khi test Emulator không có ảnh):
-              </AppText>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.thumbScroll}
-                contentContainerStyle={styles.thumbScrollContent}
-              >
-                {LISTING_PRESET_IMAGES.map((img) => {
-                  const active = values.imageUrl === img.url;
-                  return (
-                    <Pressable
-                      key={img.url}
-                      onPress={() => setValue('imageUrl', img.url)}
-                      style={[styles.presetThumbCard, active && styles.presetThumbActive]}
-                      accessibilityRole="button"
-                    >
-                      <Image source={{ uri: img.url }} style={styles.presetThumbImg} />
-                      <AppText
-                        variant="caption"
-                        color={active ? 'primaryDark' : 'text'}
-                        weight="600"
-                        numberOfLines={1}
-                      >
-                        {img.label}
+                      <AppText variant="caption" color="textMuted" numberOfLines={1}>
+                        {`${values.quantity} suất • ${values.conditionTag}`}
                       </AppText>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            </YStack>
-          ) : null}
+                    </XStack>
 
-          {/* D04 — Name & Description */}
-          {step === 4 ? (
-            <YStack gap={14}>
-              <AppText variant="subhead" color="text" weight="700">
-                Thông tin món ăn cần giải cứu
-              </AppText>
+                    <XStack gap={8} style={styles.inlineCenter}>
+                      <Text style={styles.previewEmoji}>{selectedIcon.emoji}</Text>
+                      <AppText variant="subhead" color="text" weight="700" style={styles.flex1}>
+                        {values.title || 'Thực phẩm cứu trợ EcoSave'}
+                      </AppText>
+                    </XStack>
 
-              <Controller
-                control={control}
-                name="title"
-                render={({ field: { value, onChange } }) => (
-                  <Input
-                    label="Tên món / Combo *"
-                    value={value}
-                    onChangeText={onChange}
-                    placeholder="VD: Hộp 4 bánh Croissant bơ Pháp nướng sáng nay"
-                  />
-                )}
-              />
+                    <AppText variant="caption" color="textMuted">
+                      {values.description || 'Thực phẩm tươi ngon chia sẻ trong ngày.'}
+                    </AppText>
 
-              <Controller
-                control={control}
-                name="description"
-                render={({ field: { value, onChange } }) => (
-                  <Input
-                    label="Mô tả chi tiết & hạn dùng *"
-                    value={value}
-                    onChangeText={onChange}
-                    placeholder="Nêu rõ thành phần, độ tươi, khuyến nghị dùng trong ngày..."
-                    multiline
-                  />
-                )}
-              />
-
-              <YStack gap={8}>
-                <AppText variant="caption" color="text" weight="700">
-                  Nhãn tình trạng
-                </AppText>
-                <View style={styles.wrapChips}>
-                  {CONDITION_TAGS.map((tag) => {
-                    const active = values.conditionTag === tag;
-                    return (
-                      <Pressable
-                        key={tag}
-                        onPress={() => setValue('conditionTag', tag)}
-                        style={[styles.chip, active && styles.chipActive]}
-                        accessibilityRole="button"
-                      >
+                    <XStack gap={8} style={styles.inlineCenter}>
+                      <AppText variant="subhead" color="primaryDark" weight="700">
+                        {values.shareType === 'free' ? '0đ' : formatVnd(rescueNum)}
+                      </AppText>
+                      {values.shareType !== 'free' && origNum > rescueNum ? (
                         <AppText
                           variant="caption"
-                          color={active ? 'white' : 'text'}
-                          weight="600"
-                          numberOfLines={1}
+                          color="textMuted"
+                          style={styles.strike}
                         >
-                          {tag}
+                          {formatVnd(origNum)}
                         </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </YStack>
-            </YStack>
-          ) : null}
+                      ) : null}
+                    </XStack>
 
-          {/* D05 — Quantity */}
-          {step === 5 ? (
-            <YStack gap={14}>
-              <AppText variant="subhead" color="text" weight="700">
-                Số lượng suất có thể chia sẻ
-              </AppText>
-
-              <View style={styles.stepperCard}>
-                <Pressable
-                  onPress={() =>
-                    setValue('quantity', Math.max(1, values.quantity - 1))
-                  }
-                  style={styles.stepCircleBtn}
-                  accessibilityRole="button"
-                >
-                  <Ionicons name="remove" size={24} color={colors.text} />
-                </Pressable>
-
-                <YStack style={styles.stepperCenter}>
-                  <AppText variant="h2" color="primaryDark">
-                    {String(values.quantity)}
-                  </AppText>
-                  <AppText variant="caption" color="textMuted" numberOfLines={1}>
-                    suất / túi
-                  </AppText>
-                </YStack>
-
-                <Pressable
-                  onPress={() =>
-                    setValue('quantity', Math.min(30, values.quantity + 1))
-                  }
-                  style={styles.stepCircleBtnPrimary}
-                  accessibilityRole="button"
-                >
-                  <Ionicons name="add" size={24} color={colors.white} />
-                </Pressable>
-              </View>
-
-              <View style={styles.impactNotice}>
-                <Ionicons name="leaf" size={20} color={colors.primary} />
-                <AppText variant="caption" color="primaryDark" weight="700" style={styles.flex1}>
-                  {`Ước tính giảm ${(values.quantity * 1.3).toFixed(1)} kg CO₂e khi toàn bộ suất được giải cứu!`}
-                </AppText>
-              </View>
-            </YStack>
-          ) : null}
-
-          {/* D06 — Pricing */}
-          {step === 6 ? (
-            <YStack gap={14}>
-              <AppText variant="subhead" color="text" weight="700">
-                Thiết lập giá giải cứu
-              </AppText>
-
-              {values.shareType === 'free' ? (
-                <View style={styles.freeConfirmCard}>
-                  <Ionicons name="gift" size={32} color={colors.info} />
-                  <AppText variant="subhead" color="info" weight="700">
-                    Chia sẻ hoàn toàn miễn phí (0đ)
-                  </AppText>
-                  <AppText variant="caption" color="textMuted" align="center">
-                    Bạn sẽ nhận ngay +50 EcoPoints và huy hiệu cộng đồng sau khi bàn giao thành công.
-                  </AppText>
-                </View>
-              ) : (
-                <YStack gap={12}>
-                  <Controller
-                    control={control}
-                    name="originalPrice"
-                    render={({ field: { value, onChange } }) => (
-                      <Input
-                        label="Giá bán gốc (VNĐ)"
-                        value={value}
-                        onChangeText={onChange}
-                        keyboardType="numeric"
-                        placeholder="VD: 85000"
-                      />
-                    )}
-                  />
-                  <Controller
-                    control={control}
-                    name="rescuePrice"
-                    render={({ field: { value, onChange } }) => (
-                      <Input
-                        label="Giá giải cứu cuối ngày (VNĐ)"
-                        value={value}
-                        onChangeText={onChange}
-                        keyboardType="numeric"
-                        placeholder="VD: 29000"
-                      />
-                    )}
-                  />
-
-                  <View style={styles.impactNotice}>
-                    <Ionicons name="pricetag" size={18} color={colors.primaryDark} />
-                    <AppText variant="caption" color="primaryDark" weight="700" style={styles.flex1}>
-                      {discountPct > 0
-                        ? `Mức giảm hấp dẫn: -${discountPct}% (${formatVnd(rescueNum)} so với ${formatVnd(origNum)})`
-                        : 'Nhập giá giải cứu nhỏ hơn giá gốc (khuyến nghị giảm 50%–70%).'}
+                    <AppText variant="caption" color="textMuted">
+                      {`Khung giờ: ${values.pickupSlot}`}
                     </AppText>
-                  </View>
-                </YStack>
-              )}
-            </YStack>
-          ) : null}
-
-          {/* D07 — Pickup Time Window */}
-          {step === 7 ? (
-            <YStack gap={14}>
-              <AppText variant="subhead" color="text" weight="700">
-                Chọn khung giờ nhận đồ hôm nay
-              </AppText>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.horizontalRow}
-                contentContainerStyle={styles.horizontalContent}
-              >
-                {PICKUP_WINDOWS.map((slot) => {
-                  const active = values.pickupSlot === slot;
-                  return (
-                    <Pressable
-                      key={slot}
-                      onPress={() => setValue('pickupSlot', slot)}
-                      style={[styles.slotChip, active && styles.slotChipActive]}
-                      accessibilityRole="button"
-                    >
-                      <AppText
-                        variant="caption"
-                        color={active ? 'white' : 'text'}
-                        weight="700"
-                        numberOfLines={1}
-                      >
-                        {slot}
-                      </AppText>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-
-              <Controller
-                control={control}
-                name="pickupSlot"
-                render={({ field: { value, onChange } }) => (
-                  <Input
-                    label="Hoặc tùy chỉnh khung giờ"
-                    value={value}
-                    onChangeText={onChange}
-                    placeholder="VD: 18:00 – 19:30"
-                  />
-                )}
-              />
-            </YStack>
-          ) : null}
-
-          {/* D08 — Pickup Address & Notes */}
-          {step === 8 ? (
-            <YStack gap={14}>
-              <AppText variant="subhead" color="text" weight="700">
-                Địa điểm nhận & hướng dẫn lấy hàng
-              </AppText>
-
-              <Controller
-                control={control}
-                name="pickupAddress"
-                render={({ field: { value, onChange } }) => (
-                  <Input
-                    label="Địa chỉ điểm nhận *"
-                    value={value}
-                    onChangeText={onChange}
-                    placeholder="Số nhà, đường, phường/quận..."
-                  />
-                )}
-              />
-
-              <Controller
-                control={control}
-                name="pickupNotes"
-                render={({ field: { value, onChange } }) => (
-                  <Input
-                    label="Lưu ý cho người nhận"
-                    value={value}
-                    onChangeText={onChange}
-                    placeholder="VD: Nhận tại quầy lễ tân, mang theo túi vải..."
-                    multiline
-                  />
-                )}
-              />
-            </YStack>
-          ) : null}
-
-          {/* D09 — Preview Listing */}
-          {step === 9 ? (
-            <YStack gap={14}>
-              <AppText variant="subhead" color="text" weight="700">
-                Xem trước bài đăng của bạn
-              </AppText>
-
-              <View style={styles.previewCard}>
-                <Image
-                  source={{ uri: values.imageUrl }}
-                  style={styles.previewImg}
-                />
-                <YStack p={16} gap={8}>
-                  <XStack style={styles.spaceBetween}>
-                    <View style={styles.inlineBadge}>
-                      <AppText
-                        variant="caption"
-                        color="primaryDark"
-                        weight="700"
-                        numberOfLines={1}
-                      >
-                        {values.shareType === 'free'
-                          ? 'Miễn phí 0đ'
-                          : values.shareType === 'surprise_bag'
-                            ? `Túi mù -${discountPct}%`
-                            : `Giảm -${discountPct}%`}
-                      </AppText>
-                    </View>
-                    <AppText variant="caption" color="textMuted" numberOfLines={1}>
-                      {`${values.quantity} suất • ${values.conditionTag}`}
+                    <AppText variant="caption" color="textMuted">
+                      {`Địa điểm: ${values.pickupAddress}`}
                     </AppText>
-                  </XStack>
 
-                  <AppText variant="subhead" color="text" weight="700">
-                    {values.title || 'Thực phẩm cứu trợ EcoSave'}
-                  </AppText>
-                  <AppText variant="caption" color="textMuted">
-                    {values.description || 'Thực phẩm tươi ngon chia sẻ trong ngày.'}
-                  </AppText>
-
-                  <XStack gap={8} style={styles.inlineCenter}>
-                    <AppText variant="subhead" color="primaryDark" weight="700">
-                      {values.shareType === 'free' ? '0đ' : formatVnd(rescueNum)}
-                    </AppText>
-                    {values.shareType !== 'free' && origNum > rescueNum ? (
-                      <AppText
-                        variant="caption"
-                        color="textMuted"
-                        style={styles.strike}
-                      >
-                        {formatVnd(origNum)}
-                      </AppText>
+                    {values.pantryItemId ? (
+                      <View style={styles.impactNotice}>
+                        <Ionicons name="snow-outline" size={16} color={colors.primaryDark} />
+                        <AppText variant="caption" color="primaryDark" weight="600" style={styles.flex1}>
+                          Liên kết Tủ lạnh: sẽ tự động cập nhật số lượng khi đăng bài.
+                        </AppText>
+                      </View>
                     ) : null}
-                  </XStack>
-
-                  <AppText variant="caption" color="textMuted">
-                    {`Khung giờ: ${values.pickupSlot} • ${values.pickupAddress}`}
-                  </AppText>
-                </YStack>
-              </View>
-            </YStack>
-          ) : null}
-
-          {/* D10 — Publish Success */}
-          {step === 10 ? (
-            <YStack gap={16} style={styles.successWrap}>
-              <View style={styles.successIconCircle}>
-                <Ionicons name="checkmark-circle" size={64} color={colors.primary} />
-              </View>
-              <AppText variant="h2" color="text" align="center" style={styles.successTitle}>
-                Đăng bài thành công!
-              </AppText>
-              <AppText variant="body" color="textMuted" align="center">
-                Tin chia sẻ của bạn đã hiển thị trên bản đồ cứu trợ EcoSave. Sẵn sàng đón người nhận qua mã QR!
-              </AppText>
-
-              <YStack gap={10} style={styles.fullWidth}>
-                <Button
-                  label="Quản lý Tin đăng của tôi (D11)"
-                  onPress={() => router.push('/post/my-listings' as Href)}
-                />
-                <Button
-                  label="Đăng thêm thực phẩm mới"
-                  variant="outline"
-                  onPress={handleStartNew}
-                />
+                  </YStack>
+                </View>
               </YStack>
-            </YStack>
-          ) : null}
-
-          {stepError ? (
-            <View style={styles.errorBox}>
-              <Ionicons name="alert-circle" size={16} color={colors.error} />
-              <AppText variant="caption" color="error" weight="600" style={styles.flex1}>
-                {stepError}
-              </AppText>
-            </View>
-          ) : null}
-        </ScrollView>
-
-        {/* Bottom Wizard Navigation Bar */}
-        {step < 10 ? (
-          <View
-            style={[
-              styles.bottomBar,
-              { paddingBottom: Math.max(insets.bottom, 12) + 4 },
-            ]}
-          >
-            {step > 1 ? (
-              <Button
-                label="Quay lại"
-                variant="outline"
-                onPress={goBackStep}
-                style={styles.backBtn}
-              />
             ) : null}
 
-            <Button
-              label={
-                step === 1
-                  ? 'Bắt đầu đăng tin'
-                  : step === 9
-                    ? 'Đăng bài ngay'
-                    : 'Tiếp tục'
-              }
-              loading={submitting}
-              onPress={step === 9 ? handlePublish : syncAndGoNext}
-              style={styles.nextBtn}
-            />
-          </View>
-        ) : null}
-      </YStack>
+            {/* Bước 5: Thành công */}
+            {step === 5 ? (
+              <YStack gap={16} style={styles.successWrap}>
+                <View style={styles.successIconCircle}>
+                  <Ionicons name="checkmark-circle" size={64} color={colors.primary} />
+                </View>
+                <AppText variant="h2" color="text" align="center" style={styles.successTitle}>
+                  Đăng bài thành công!
+                </AppText>
+                <AppText variant="body" color="textMuted" align="center">
+                  Tin chia sẻ của bạn đã hiển thị trên Bản đồ Khám phá EcoSave.
+                </AppText>
+
+                <YStack gap={10} style={styles.fullWidth}>
+                  <Button
+                    label="Quản lý Tin đăng của tôi"
+                    onPress={() => router.push('/post/my-listings' as Href)}
+                  />
+                  <Button
+                    label="Đăng thêm thực phẩm mới"
+                    variant="outline"
+                    onPress={handleStartNew}
+                  />
+                </YStack>
+              </YStack>
+            ) : null}
+
+            {stepError ? (
+              <View style={styles.errorBox}>
+                <Ionicons name="alert-circle" size={16} color={colors.error} />
+                <AppText variant="caption" color="error" weight="600" style={styles.flex1}>
+                  {stepError}
+                </AppText>
+              </View>
+            ) : null}
+          </ScrollView>
+
+          {/* Bottom Navigation Bar */}
+          {step <= 4 ? (
+            <View
+              style={[
+                styles.bottomBar,
+                { paddingBottom: Math.max(insets.bottom, 12) + 4 },
+              ]}
+            >
+              {step > 1 ? (
+                <Button
+                  label="Quay lại"
+                  variant="outline"
+                  onPress={goBackStep}
+                  style={styles.backBtn}
+                />
+              ) : null}
+
+              <Button
+                label={step === 4 ? 'Đăng bài ngay' : 'Tiếp tục'}
+                loading={submitting}
+                disabled={submitting || uploadingPhoto}
+                onPress={step === 4 ? () => void handlePublish() : syncAndGoNext}
+                style={styles.nextBtn}
+              />
+            </View>
+          ) : null}
+        </YStack>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -904,6 +1065,9 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
+  },
+  flex1: {
+    flex: 1,
   },
   topBar: {
     paddingHorizontal: spacing.md,
@@ -948,30 +1112,68 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     gap: 14,
   },
-  heroCard: {
-    backgroundColor: colors.primaryDark,
+  segmentWrap: {
+    backgroundColor: colors.primarySoft,
     borderRadius: radius.lg,
-    padding: 20,
-    gap: 8,
+    padding: 4,
+    gap: 6,
   },
-  heroPill: {
-    alignSelf: 'flex-start',
+  segmentBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderRadius: radius.md,
+  },
+  segmentBtnActive: {
+    backgroundColor: colors.primary,
+  },
+  emptyCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 20,
+    alignItems: 'center',
+    gap: 8,
+  },
+  pantryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    padding: 12,
+  },
+  pantryCardActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  pantryEmojiBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pantryEmoji: {
+    fontSize: 22,
+  },
+  expiryBadge: {
+    paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: radius.pill,
+    borderRadius: 10,
   },
-  heroNumber: {
-    fontSize: 30,
-    lineHeight: 36,
+  expiryBadgeUrgent: {
+    backgroundColor: '#ba1a1a',
   },
-  heroDesc: {
-    fontSize: 14,
-    lineHeight: 20,
-    opacity: 0.92,
+  expiryBadgeNormal: {
+    backgroundColor: '#e7eeff',
   },
   card: {
     backgroundColor: colors.surface,
@@ -979,41 +1181,25 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.md,
-    gap: 12,
   },
-  ruleRow: {
-    alignItems: 'flex-start',
-  },
-  choiceCard: {
-    flexDirection: 'row',
-    gap: 12,
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    padding: spacing.md,
-  },
-  choiceCardActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primarySoft,
-  },
-  choiceIconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.lg,
-    backgroundColor: colors.primarySoft,
+  shareTypeTile: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 12,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
-  choiceIconBoxActive: {
+  shareTypeTileActive: {
     backgroundColor: colors.primary,
+    borderColor: colors.primary,
   },
   spaceBetween: {
     justifyContent: 'space-between',
     alignItems: 'center',
-  },
-  flex1: {
-    flex: 1,
   },
   inlineBadge: {
     alignSelf: 'flex-start',
@@ -1029,7 +1215,7 @@ const styles = StyleSheet.create({
   },
   photoPreview: {
     width: '100%',
-    height: 200,
+    height: 190,
     backgroundColor: colors.primarySoft,
   },
   uploadOverlay: {
@@ -1106,7 +1292,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: 20,
+    padding: 18,
   },
   stepCircleBtn: {
     width: 48,
@@ -1135,16 +1321,16 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: colors.primarySoft,
     borderRadius: radius.md,
-    padding: 12,
+    padding: 10,
   },
   freeConfirmCard: {
     backgroundColor: colors.infoSoft,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: '#bfdbfe',
-    padding: 20,
+    padding: 16,
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   horizontalRow: {
     height: 44,
@@ -1177,6 +1363,9 @@ const styles = StyleSheet.create({
   previewImg: {
     width: '100%',
     height: 170,
+  },
+  previewEmoji: {
+    fontSize: 22,
   },
   strike: {
     textDecorationLine: 'line-through',

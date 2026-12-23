@@ -5,7 +5,9 @@ import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -82,14 +84,15 @@ export default function MyListingsScreen() {
       if (!perm.granted) return;
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
-        quality: 0.8,
+        quality: 0.7,
+        base64: true,
       });
-      if (result.canceled || !result.assets[0]) return;
-      const localUri = result.assets[0].uri;
-      setEditImageUrl(localUri);
+      const asset = result.assets?.[0];
+      if (result.canceled || !asset) return;
+      setEditImageUrl(asset.uri);
       setUploadingEditImg(true);
       const uploaded = await ecosaveApi.uploadImageToCloudinary(
-        localUri,
+        { uri: asset.uri, base64: asset.base64, mimeType: asset.mimeType },
         'listings'
       );
       setUploadingEditImg(false);
@@ -132,7 +135,7 @@ export default function MyListingsScreen() {
                 Tin đăng của tôi
               </AppText>
               <AppText variant="caption" color="textMuted" numberOfLines={1}>
-                D11 • Quản lý & chỉnh sửa tin chia sẻ
+                Quản lý & chỉnh sửa tin chia sẻ
               </AppText>
             </YStack>
           </XStack>
@@ -238,7 +241,7 @@ export default function MyListingsScreen() {
 
                 <XStack gap={8}>
                   <Button
-                    label="Chỉnh sửa (D12)"
+                    label="Chỉnh sửa"
                     variant="outline"
                     onPress={() => openEditModal(item)}
                     style={styles.flex1}
@@ -263,7 +266,10 @@ export default function MyListingsScreen() {
         animationType="slide"
         onRequestClose={() => setEditing(null)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalOverlay}
+        >
           <View
             style={[
               styles.modalCard,
@@ -272,7 +278,7 @@ export default function MyListingsScreen() {
           >
             <XStack style={styles.headerRow}>
               <AppText variant="subhead" color="text" weight="700">
-                D12 • Chỉnh sửa tin đăng
+                Chỉnh sửa tin đăng
               </AppText>
               <Pressable onPress={() => setEditing(null)} hitSlop={8}>
                 <Ionicons name="close" size={22} color={colors.textMuted} />
@@ -330,7 +336,7 @@ export default function MyListingsScreen() {
 
             <Button label="Lưu thay đổi" onPress={handleSaveEdit} />
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );

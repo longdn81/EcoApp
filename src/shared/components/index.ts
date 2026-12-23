@@ -14,6 +14,7 @@ export {
   default as FilterBottomSheet,
   type FilterState,
 } from './FilterBottomSheet';
+export { FoodIconPicker } from './FoodIconPicker';
 export { Icon, type IconFamily } from './Icon';
 export { Input } from './Input';
 export {

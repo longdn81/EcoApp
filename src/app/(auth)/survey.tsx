@@ -16,7 +16,9 @@ import { z } from 'zod';
 import { colors } from '@/core/theme/colors';
 import { radius } from '@/core/theme/radius';
 import { spacing } from '@/core/theme/spacing';
+import { authRepository } from '@/services/repositories/authRepository';
 import { AppText, Button, Card, Icon, Input } from '@/shared/components';
+import { useAppStore } from '@/stores/useAppStore';
 
 const profileSchema = z.object({
   nickname: z.string().trim().min(1, 'Vui lòng nhập biệt danh của bạn.'),
@@ -83,8 +85,13 @@ const dietOptions: DietOption[] = [
 const allergyOptions = ['Hải sản & Giáp xác', 'Đậu phộng & Các hạt', 'Sữa bò / Lactose', 'Gluten / Bột mì', 'Không chứa cay', 'Trứng'];
 
 export default function SurveyScreen() {
+  'use no memo';
   const router = useRouter();
+  const currentUser = useAppStore((s) => s.currentUser);
+  const authToken = useAppStore((s) => s.authToken);
+  const setAuthSession = useAppStore((s) => s.setAuthSession);
   const [step, setStep] = useState<number>(0);
+  const [profileError, setProfileError] = useState<string>('');
   const [selectedGoals, setSelectedGoals] = useState<string[]>(['savings', 'waste']);
   const [selectedDiets, setSelectedDiets] = useState<string[]>(['omnivore']);
   const [selectedAllergies, setSelectedAllergies] = useState<string[]>(['Hải sản & Giáp xác']);
@@ -101,8 +108,8 @@ export default function SurveyScreen() {
   } = useForm<ProfileFormValues>({
     resolver: zodResolver(profileSchema),
     defaultValues: {
-      nickname: 'Nguyễn Mai Phương',
-      location: 'Thảo Điền, TP. Thủ Đức',
+      nickname: currentUser?.name || '',
+      location: currentUser?.address || '',
     },
   });
 
@@ -144,7 +151,25 @@ export default function SurveyScreen() {
     setStep((current) => Math.max(current - 1, 0));
   };
 
-  const handleProfileSubmit = () => {
+  const handleProfileSubmit = async (values: ProfileFormValues) => {
+    setProfileError('');
+    if (authToken) {
+      try {
+        const res = await authRepository.updateProfile({
+          name: values.nickname,
+          address: values.location,
+        });
+        setAuthSession(authToken, res.user);
+      } catch (error) {
+        console.error('[Survey] updateProfile failed:', error);
+        setProfileError(
+          error instanceof Error
+            ? error.message
+            : 'Không thể lưu hồ sơ lên máy chủ.'
+        );
+        return;
+      }
+    }
     setStep(4);
   };
 
@@ -610,7 +635,7 @@ export default function SurveyScreen() {
             placeholder="Nhập tên của bạn"
             leftIcon={<Icon name="account-edit" family="material-community" size={18} color={colors.primary} />}
             error={errors.nickname?.message}
-            style={styles.inputStyle}
+            containerStyle={styles.inputStyle}
           />
         )}
       />
@@ -628,10 +653,15 @@ export default function SurveyScreen() {
             leftIcon={<Icon name="map-marker-radius" family="material-community" size={18} color={colors.primary} />}
             rightIcon={<Icon name="crosshairs-gps" family="material-community" size={18} color={colors.textMuted} />}
             error={errors.location?.message}
-            style={styles.inputStyle}
+            containerStyle={styles.inputStyle}
           />
         )}
       />
+      {profileError ? (
+        <AppText variant="caption" color="error">
+          {profileError}
+        </AppText>
+      ) : null}
     </View>
   );
 

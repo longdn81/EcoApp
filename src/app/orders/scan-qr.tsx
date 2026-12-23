@@ -1,7 +1,22 @@
 import { Ionicons } from '@expo/vector-icons';
+import {
+  CameraView,
+  useCameraPermissions,
+  type BarcodeScanningResult,
+} from 'expo-camera';
+import * as Device from 'expo-device';
 import { useRouter, type Href } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { XStack, YStack } from 'tamagui';
 
@@ -17,11 +32,17 @@ export default function ScanQrOrderScreen() {
   const orders = useEcoSaveStore((s) => s.orders);
   const verifyQrOrder = useEcoSaveStore((s) => s.verifyQrOrder);
 
+  const [permission, requestPermission] = useCameraPermissions();
+  const scanLockRef = useRef(false);
+
   const [flashOn, setFlashOn] = useState<boolean>(false);
+  const [scanned, setScanned] = useState<boolean>(false);
   const [tokenInput, setTokenInput] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [verifiedOrder, setVerifiedOrder] = useState<RescueOrder | null>(null);
   const [verifying, setVerifying] = useState<boolean>(false);
+
+  const isSimulator = Platform.OS === 'ios' && !Device.isDevice;
 
   const pendingOrders = useMemo(
     () =>
@@ -29,25 +50,101 @@ export default function ScanQrOrderScreen() {
     [orders]
   );
 
+  const openCameraSettingsAlert = () => {
+    Alert.alert(
+      'Quyền Camera đang bị tắt',
+      'iOS không thể hiện lại hộp thoại xin quyền. Hãy mở Cài đặt iPhone và bật quyền Camera cho Expo Go / EcoSave.',
+      [
+        { text: 'Để sau', style: 'cancel' },
+        {
+          text: 'Mở Cài đặt',
+          onPress: () => {
+            void Linking.openSettings();
+          },
+        },
+      ]
+    );
+  };
+
+  const handleRequestCameraPermission = async () => {
+    setErrorMsg('');
+    if (isSimulator) {
+      Alert.alert(
+        'Đang chạy trên iOS Simulator',
+        'iOS Simulator không có camera phần cứng. Hãy nhập mã QR thủ công hoặc dùng mô phỏng quét nhanh bên dưới.'
+      );
+      setErrorMsg('iOS Simulator không có camera phần cứng — hãy nhập mã thủ công.');
+      return;
+    }
+
+    if (permission && !permission.granted && permission.canAskAgain === false) {
+      openCameraSettingsAlert();
+      return;
+    }
+
+    try {
+      const result = await requestPermission();
+      if (!result.granted && !result.canAskAgain) {
+        openCameraSettingsAlert();
+      } else if (!result.granted) {
+        setErrorMsg('Bạn chưa cấp quyền Camera để quét mã QR.');
+      }
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : 'Không thể yêu cầu quyền Camera.';
+      Alert.alert('Lỗi cấp quyền Camera', msg);
+      setErrorMsg(msg);
+    }
+  };
+
+  const resetScanner = () => {
+    scanLockRef.current = false;
+    setScanned(false);
+    setErrorMsg('');
+  };
+
   const handleVerify = async (tokenToUse?: string) => {
     const code = (tokenToUse ?? tokenInput).trim();
     if (!code) {
       setErrorMsg('Vui lòng nhập hoặc chọn mã QR cần đối soát.');
+      resetScanner();
       return;
     }
     setErrorMsg('');
     setVerifying(true);
-    const result = await verifyQrOrder(code);
-    setVerifying(false);
-
-    if (!result) {
-      setErrorMsg(`Không tìm thấy đơn hàng khớp với mã "${code}".`);
-      return;
+    try {
+      const result = await verifyQrOrder(code);
+      if (!result) {
+        setErrorMsg(`Không tìm thấy đơn hàng khớp với mã "${code}".`);
+        return;
+      }
+      setVerifiedOrder(result);
+    } catch (error) {
+      setErrorMsg(
+        error instanceof Error
+          ? error.message
+          : 'Không thể đối soát mã QR lúc này.'
+      );
+    } finally {
+      setVerifying(false);
     }
-    setVerifiedOrder(result);
   };
 
-  // D23 — Verification Success Screen
+  const handleBarcodeScanned = (result: BarcodeScanningResult) => {
+    if (scanLockRef.current || scanned || verifying) return;
+    scanLockRef.current = true;
+    setScanned(true);
+    const code = result.data.trim();
+    setTokenInput(code);
+    void handleVerify(code);
+  };
+
+  const handleScanAnother = () => {
+    setVerifiedOrder(null);
+    setTokenInput('');
+    resetScanner();
+  };
+
   if (verifiedOrder) {
     return (
       <SafeAreaView style={styles.successSafe} edges={['top']}>
@@ -58,7 +155,7 @@ export default function ScanQrOrderScreen() {
 
           <View style={styles.matchBadge}>
             <AppText variant="caption" color="primaryDark" weight="700" numberOfLines={1}>
-              D23 • Khớp mã QR 100%
+              Khớp mã QR 100%
             </AppText>
           </View>
 
@@ -76,20 +173,25 @@ export default function ScanQrOrderScreen() {
             <View style={styles.rewardBanner}>
               <Ionicons name="sparkles" size={18} color={colors.primary} />
               <AppText variant="caption" color="primaryDark" weight="700" style={styles.flex1}>
-                {`Đã cộng +${verifiedOrder.ecoPointsEarned} EcoPoints & ghi nhận -${verifiedOrder.co2SavedKg} kg CO₂e vào Tác động xanh (E01–E02)!`}
+                {`Đã cộng +${verifiedOrder.ecoPointsEarned} EcoPoints & ghi nhận -${verifiedOrder.co2SavedKg} kg CO₂e vào Tác động xanh!`}
               </AppText>
             </View>
           </View>
 
           <YStack gap={10} style={styles.fullWidth}>
             <Button
-              label="Đánh giá trải nghiệm 1–5 sao (D25)"
+              label="Quét mã khác"
+              onPress={handleScanAnother}
+            />
+            <Button
+              label="Đánh giá trải nghiệm 1–5 sao"
+              variant="outline"
               onPress={() =>
                 router.replace(`/orders/${verifiedOrder.id}` as Href)
               }
             />
             <Button
-              label="Về lịch sử đơn hàng (D24)"
+              label="Về lịch sử đơn hàng"
               variant="outline"
               onPress={() => router.replace('/(tabs)/orders' as Href)}
             />
@@ -99,7 +201,6 @@ export default function ScanQrOrderScreen() {
     );
   }
 
-  // D22 — Seller QR Scanner View
   return (
     <SafeAreaView style={styles.darkSafe} edges={['top']}>
       <YStack flex={1} p={16} gap={14}>
@@ -114,10 +215,12 @@ export default function ScanQrOrderScreen() {
 
           <YStack flex={1}>
             <AppText variant="subhead" color="white" weight="700" numberOfLines={1}>
-              D22 • Quét mã QR giao món
+              Quét mã QR giao món
             </AppText>
             <AppText variant="caption" color="#9ca3af" numberOfLines={1}>
-              Camera đang hoạt động • Xác thực đầu cuối
+              {permission?.granted
+                ? 'Camera đang hoạt động • Đối soát trực tiếp'
+                : 'Cấp quyền camera để quét mã QR nhận món'}
             </AppText>
           </YStack>
 
@@ -142,51 +245,71 @@ export default function ScanQrOrderScreen() {
           </Pressable>
         </XStack>
 
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-          {/* Scanner Viewfinder */}
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.scrollContent}
+        >
+          {/* Real Camera QR Scanner Viewfinder */}
           <View style={styles.scannerBox}>
-            <View style={styles.viewfinderFrame}>
-              <Ionicons name="qr-code-outline" size={84} color={colors.primary} />
-            </View>
-            <AppText variant="caption" color="white" weight="600" align="center">
-              Đưa mã QR của người nhận (từ D20) vào khung xanh để đối soát tức thì
-            </AppText>
-          </View>
-
-          {/* 1-Tap Emulator Simulation for Pending/Confirmed Orders */}
-          <View style={styles.simCard}>
-            <AppText variant="body" color="text" weight="700">
-              Mô phỏng quét nhanh trên Emulator
-            </AppText>
-            <AppText variant="caption" color="textMuted">
-              Chạm vào mã đơn đang chờ để mô phỏng quét QR khớp 100%:
-            </AppText>
-
-            {pendingOrders.length === 0 ? (
-              <AppText variant="caption" color="textMuted">
-                Hiện không có đơn chờ đối soát nào.
-              </AppText>
+            {permission?.granted ? (
+              <>
+                <CameraView
+                  style={styles.cameraFill}
+                  facing="back"
+                  enableTorch={flashOn}
+                  barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                  onBarcodeScanned={scanned ? undefined : handleBarcodeScanned}
+                />
+                <View pointerEvents="none" style={styles.viewfinderFrame} />
+                {verifying ? (
+                  <View style={styles.verifyingOverlay}>
+                    <ActivityIndicator size="large" color={colors.primary} />
+                    <AppText variant="caption" color="white" weight="700">
+                      Đang đối soát mã QR...
+                    </AppText>
+                  </View>
+                ) : null}
+                <View pointerEvents="none" style={styles.scannerHintWrap}>
+                  <AppText variant="caption" color="white" weight="600" align="center">
+                    Đưa mã QR của người nhận vào khung xanh để đối soát tức thì
+                  </AppText>
+                </View>
+              </>
             ) : (
-              pendingOrders.map((ord) => (
-                <Pressable
-                  key={ord.id}
-                  onPress={() => handleVerify(ord.qrCodeToken)}
-                  style={styles.simOrderBtn}
-                  accessibilityRole="button"
-                >
-                  <YStack flex={1}>
-                    <AppText variant="body" color="text" weight="700" numberOfLines={1}>
-                      {ord.title}
-                    </AppText>
-                    <AppText variant="caption" color="primaryDark" weight="700" numberOfLines={1}>
-                      {`Mã QR: ${ord.qrCodeToken} • ${ord.orderCode}`}
-                    </AppText>
-                  </YStack>
-                  <Ionicons name="scan-circle" size={26} color={colors.primary} />
-                </Pressable>
-              ))
+              <YStack gap={12} style={styles.permissionBox}>
+                <Ionicons name="qr-code-outline" size={64} color={colors.primary} />
+                <AppText variant="caption" color="white" weight="600" align="center">
+                  {isSimulator
+                    ? 'iOS Simulator không có camera phần cứng. Hãy nhập mã hoặc dùng mô phỏng bên dưới.'
+                    : 'Đưa mã QR của người nhận vào khung xanh để đối soát tức thì'}
+                </AppText>
+                <Button
+                  label="Cấp quyền camera"
+                  onPress={() => {
+                    void handleRequestCameraPermission();
+                  }}
+                />
+                {permission && !permission.granted && permission.canAskAgain === false ? (
+                  <Button
+                    label="Mở Cài đặt quyền Camera"
+                    variant="outline"
+                    onPress={() => {
+                      void Linking.openSettings();
+                    }}
+                  />
+                ) : null}
+              </YStack>
             )}
           </View>
+
+          {scanned && !verifying && !verifiedOrder ? (
+            <Button
+              label="Quét lại mã QR"
+              variant="outline"
+              onPress={resetScanner}
+            />
+          ) : null}
 
           {/* Manual Token Entry */}
           <View style={styles.simCard}>
@@ -204,8 +327,43 @@ export default function ScanQrOrderScreen() {
             <Button
               label="Xác thực mã QR"
               loading={verifying}
-              onPress={() => handleVerify()}
+              onPress={() => {
+                void handleVerify();
+              }}
             />
+          </View>
+
+          {/* Compact Simulator Quick-Pick */}
+          <View style={styles.simCard}>
+            <AppText variant="body" color="text" weight="700">
+              Mô phỏng quét nhanh (dành cho Simulator)
+            </AppText>
+            {pendingOrders.length === 0 ? (
+              <AppText variant="caption" color="textMuted">
+                Hiện không có đơn chờ đối soát nào.
+              </AppText>
+            ) : (
+              pendingOrders.map((ord) => (
+                <Pressable
+                  key={ord.id}
+                  onPress={() => {
+                    void handleVerify(ord.qrCodeToken);
+                  }}
+                  style={styles.simOrderBtn}
+                  accessibilityRole="button"
+                >
+                  <YStack flex={1}>
+                    <AppText variant="body" color="text" weight="700" numberOfLines={1}>
+                      {ord.title}
+                    </AppText>
+                    <AppText variant="caption" color="primaryDark" weight="700" numberOfLines={1}>
+                      {`Mã QR: ${ord.qrCodeToken} • ${ord.orderCode}`}
+                    </AppText>
+                  </YStack>
+                  <Ionicons name="scan-circle" size={26} color={colors.primary} />
+                </Pressable>
+              ))
+            )}
           </View>
         </ScrollView>
       </YStack>
@@ -251,23 +409,56 @@ const styles = StyleSheet.create({
     paddingBottom: 28,
   },
   scannerBox: {
+    height: 290,
     backgroundColor: '#1f2937',
     borderRadius: radius.xl,
-    padding: 24,
     alignItems: 'center',
-    gap: 14,
-    borderWidth: 1,
-    borderColor: '#374151',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: colors.primary,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  cameraFill: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
   },
   viewfinderFrame: {
-    width: 170,
-    height: 170,
+    width: 185,
+    height: 185,
     borderRadius: radius.lg,
     borderWidth: 3,
     borderColor: colors.primary,
-    backgroundColor: 'rgba(16, 185, 129, 0.08)',
+    backgroundColor: 'transparent',
+  },
+  scannerHintWrap: {
+    position: 'absolute',
+    bottom: 12,
+    left: 14,
+    right: 14,
+    backgroundColor: 'rgba(17, 24, 39, 0.7)',
+    borderRadius: radius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  verifyingOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(17, 24, 39, 0.75)',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 10,
+  },
+  permissionBox: {
+    alignItems: 'center',
+    padding: 20,
+    zIndex: 2,
   },
   simCard: {
     backgroundColor: colors.surface,

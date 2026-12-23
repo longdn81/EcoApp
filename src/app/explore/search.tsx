@@ -134,6 +134,12 @@ export default function ExploreSearchScreen() {
               placeholder="Tìm món ăn, cửa hàng, chế độ ăn..."
               placeholderTextColor={colors.textMuted}
               returnKeyType="search"
+              editable={true}
+              textContentType="none"
+              autoComplete="off"
+              autoCorrect={false}
+              spellCheck={false}
+              selectionColor={colors.primary}
               autoFocus
               style={styles.textInput}
             />

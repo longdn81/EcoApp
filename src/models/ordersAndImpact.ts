@@ -148,6 +148,11 @@ export interface CreateListingDraft {
   pickupSlot: string;
   pickupAddress: string;
   pickupNotes: string;
+  icon?: string;
+  category?: string;
+  pantryItemId?: string;
+  latitude?: number;
+  longitude?: number;
 }
 
 export const LISTING_PRESET_IMAGES: { label: string; url: string }[] = [
@@ -179,8 +184,12 @@ export const DEFAULT_LISTING_DRAFT: CreateListingDraft = {
   originalPrice: '65000',
   rescuePrice: '25000',
   pickupSlot: '18:00 – 19:30',
-  pickupAddress: '48 Thảo Điền, P. Thảo Điền, TP. Thủ Đức',
-  pickupNotes: 'Nhận tại quầy EcoSave tầng trệt. Mang túi vải cá nhân.',
+  pickupAddress: 'Ngũ Hành Sơn, Đà Nẵng',
+  pickupNotes: 'Nhận tại quầy EcoSave. Mang theo túi vải cá nhân.',
+  icon: 'other',
+  category: 'Bánh mì',
+  latitude: 16.0055,
+  longitude: 108.2625,
 };
 
 export const INITIAL_LISTINGS: FoodListing[] = [

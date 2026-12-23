@@ -126,12 +126,12 @@ export default function ReserveFlowScreen() {
 
   const headerTitle =
     step === 'D15'
-      ? 'D15 • Đặt giữ thực phẩm'
+      ? 'Đặt giữ thực phẩm'
       : step === 'D16'
-        ? 'D16 • Xác nhận đơn hàng'
+        ? 'Xác nhận đơn hàng'
         : step === 'D17'
-          ? 'D17 • Chọn thanh toán'
-          : 'D18 • Đặt hàng thành công';
+          ? 'Chọn thanh toán'
+          : 'Đặt hàng thành công';
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -413,13 +413,13 @@ export default function ReserveFlowScreen() {
 
               <YStack gap={10} style={styles.fullWidth}>
                 <Button
-                  label="Mở mã QR nhận món ngay (D20)"
+                  label="Mở mã QR nhận món ngay"
                   onPress={() =>
                     router.replace(`/orders/qr/${createdOrder.id}` as Href)
                   }
                 />
                 <Button
-                  label="Xem chi tiết đơn hàng (D19)"
+                  label="Xem chi tiết đơn hàng"
                   variant="outline"
                   onPress={() =>
                     router.replace(`/orders/${createdOrder.id}` as Href)

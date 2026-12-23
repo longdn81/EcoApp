@@ -79,12 +79,12 @@ export default function OrderDetailScreen() {
               Chi tiết đơn hàng
             </AppText>
             <AppText variant="caption" color="textMuted" numberOfLines={1}>
-              {`D19 • ${order.orderCode}`}
+              {order.orderCode}
             </AppText>
           </YStack>
         </XStack>
 
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+        <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scrollContent}>
           <View style={styles.card}>
             <XStack style={styles.spaceBetween}>
               <AppText variant="subhead" color="text" weight="700" style={styles.flex1}>
@@ -135,12 +135,12 @@ export default function OrderDetailScreen() {
           {/* Navigation to D20 QR & D21 Directions */}
           <XStack gap={10}>
             <Button
-              label="Mở mã QR (D20)"
+              label="Mở mã QR"
               onPress={() => router.push(`/orders/qr/${order.id}` as Href)}
               style={styles.flex1}
             />
             <Button
-              label="Chỉ đường (D21)"
+              label="Chỉ đường"
               variant="outline"
               onPress={() =>
                 router.push(`/orders/directions/${order.id}` as Href)
@@ -154,8 +154,8 @@ export default function OrderDetailScreen() {
             <View style={styles.card}>
               <AppText variant="subhead" color="text" weight="700">
                 {order.reviewed
-                  ? 'D25 • Đánh giá của bạn đã được ghi nhận'
-                  : 'D25 • Đánh giá trải nghiệm giải cứu (1–5 sao)'}
+                  ? 'Đánh giá của bạn đã được ghi nhận'
+                  : 'Đánh giá trải nghiệm giải cứu (1–5 sao)'}
               </AppText>
 
               <XStack gap={10} style={styles.starsRow}>
@@ -221,7 +221,7 @@ export default function OrderDetailScreen() {
             </View>
           ) : (
             <Button
-              label="Mở màn Quét QR phía người bán (D22)"
+              label="Mở màn Quét QR phía người bán"
               variant="secondary"
               onPress={() => router.push('/orders/scan-qr' as Href)}
             />

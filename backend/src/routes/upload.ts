@@ -28,6 +28,12 @@ function handleUploadMiddleware(
   res: Response,
   next: NextFunction
 ): void {
+  const contentType = req.headers['content-type'] ?? '';
+  if (!contentType.includes('multipart/form-data')) {
+    next();
+    return;
+  }
+
   upload.single('image')(req, res, (err: unknown) => {
     if (!err) {
       next();
@@ -56,17 +62,46 @@ uploadRouter.post(
       return;
     }
 
-    if (!req.file) {
-      res.status(400).json({ error: 'Thiếu trường tệp ảnh (image)' });
+    const body = (req.body ?? {}) as {
+      folder?: string;
+      imageBase64?: string;
+      mimeType?: string;
+    };
+
+    let fileBuffer: Buffer | null = null;
+    if (req.file) {
+      fileBuffer = req.file.buffer;
+    } else if (typeof body.imageBase64 === 'string' && body.imageBase64.trim()) {
+      const raw = body.imageBase64.trim();
+      const dataUrlMatch = raw.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/i);
+      const cleanBase64 = dataUrlMatch ? dataUrlMatch[2] : raw;
+      const mimeType = (dataUrlMatch ? dataUrlMatch[1] : body.mimeType ?? 'image/jpeg').toLowerCase();
+      if (!ALLOWED_MIME_TYPES.has(mimeType)) {
+        res
+          .status(400)
+          .json({ error: 'Chỉ chấp nhận định dạng ảnh JPEG, PNG hoặc WEBP' });
+        return;
+      }
+      const decoded = Buffer.from(cleanBase64, 'base64');
+      if (decoded.byteLength === 0) {
+        res.status(400).json({ error: 'Dữ liệu ảnh base64 không hợp lệ' });
+        return;
+      }
+      if (decoded.byteLength > MAX_FILE_SIZE_BYTES) {
+        res.status(400).json({ error: 'Ảnh vượt quá giới hạn 5MB' });
+        return;
+      }
+      fileBuffer = decoded;
+    }
+
+    if (!fileBuffer) {
+      res.status(400).json({ error: 'Thiếu trường tệp ảnh (image hoặc imageBase64)' });
       return;
     }
 
-    const rawFolder = String(
-      req.query.folder ?? (req.body as { folder?: string })?.folder ?? 'listings'
-    ).trim();
+    const rawFolder = String(req.query.folder ?? body.folder ?? 'listings').trim();
     const safeFolder = ALLOWED_FOLDERS.has(rawFolder) ? rawFolder : 'listings';
     const targetFolder = `ecosave/${safeFolder}`;
-    const fileBuffer = req.file.buffer;
 
     try {
       const result = await new Promise<{

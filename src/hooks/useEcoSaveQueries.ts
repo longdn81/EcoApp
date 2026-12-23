@@ -38,9 +38,23 @@ export function useImpactSummaryQuery() {
     queryKey: ['ecosave', 'impact', 'summary'],
     queryFn: async () => {
       const remote = await ecosaveApi.getImpactSummary();
-      return remote?.impact ?? localImpact;
+      if (remote) {
+        useEcoSaveStore.setState((state) => ({
+          impact: remote.impact ?? state.impact,
+          rewards:
+            remote.rewards && remote.rewards.length > 0
+              ? remote.rewards
+              : state.rewards,
+          pointHistory:
+            remote.pointHistory && remote.pointHistory.length > 0
+              ? remote.pointHistory
+              : state.pointHistory,
+        }));
+        return remote.impact;
+      }
+      return localImpact;
     },
     initialData: localImpact,
-    staleTime: 30_000,
+    staleTime: 10_000,
   });
 }

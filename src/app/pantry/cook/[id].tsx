@@ -1,26 +1,35 @@
-import React, { useEffect, useState } from 'react';
-import { Pressable } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Pressable, View } from 'react-native';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { ScrollView, XStack, YStack } from 'tamagui';
 
+import { colors } from '@/core/theme/colors';
 import { AppText, Button, Card } from '@/shared/components';
 import { usePantryStore } from '@/stores/usePantryStore';
-
-const STEPS = [
-  '1. Rửa sạch cải bó xôi và ướp ức gà với tiêu, tỏi trong 5 phút.',
-  '2. Làm nóng chảo, áp chảo ức gà mỗi mặt 4 phút đến khi vàng đều.',
-  '3. Xào nhanh cải bó xôi với chút dầu ô liu và dọn ra đĩa.',
-];
 
 export default function CookScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { items, markConsumed } = usePantryStore();
+  const aiRecipes = usePantryStore((s) => s.aiRecipes);
+  const deductIngredients = usePantryStore((s) => s.deductIngredients);
 
-  const [secondsLeft, setSecondsLeft] = useState(600);
+  const recipe = useMemo(
+    () => aiRecipes.find((r) => r.id === id),
+    [aiRecipes, id]
+  );
+
+  const defaultSeconds = useMemo(() => {
+    const firstTimer = recipe?.steps.find((s) => s.timerSeconds > 0)?.timerSeconds;
+    return firstTimer ?? 300;
+  }, [recipe]);
+
+  const [secondsLeft, setSecondsLeft] = useState(defaultSeconds);
   const [isRunning, setIsRunning] = useState(false);
+  const [activeStepNum, setActiveStepNum] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
     if (!isRunning) return;
@@ -40,11 +49,48 @@ export default function CookScreen() {
   const secs = secondsLeft % 60;
   const formattedTime = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
-  const handleFinishAndDeduct = () => {
-    if (items[0]) {
-      markConsumed(items[0].id);
+  if (!recipe) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: '#f0f3ff' }} edges={['top']}>
+        <YStack
+          flex={1}
+          p={16}
+          gap={12}
+          style={{ justifyContent: 'center', alignItems: 'center' }}
+        >
+          <AppText variant="subhead" color="#111c2d" align="center">
+            Không tìm thấy công thức AI
+          </AppText>
+          <Button
+            label="Quay lại gợi ý công thức"
+            onPress={() => router.replace('/pantry/recipes' as Href)}
+          />
+        </YStack>
+      </SafeAreaView>
+    );
+  }
+
+  const handleLoadStepTimer = (stepNumber: number, timerSeconds: number) => {
+    setIsRunning(false);
+    setActiveStepNum(stepNumber);
+    setSecondsLeft(timerSeconds);
+  };
+
+  const handleFinishAndDeduct = async () => {
+    setErrorMsg('');
+    setSaving(true);
+    try {
+      await deductIngredients(recipe.matchedIngredients);
+      router.replace('/(tabs)' as Href);
+    } catch (error) {
+      setErrorMsg(
+        error instanceof Error
+          ? `Lỗi trừ kho MongoDB: ${error.message}`
+          : 'Không thể cập nhật số lượng nguyên liệu.'
+      );
+    } finally {
+      setSaving(false);
     }
-    router.replace('/(tabs)' as Href);
   };
 
   return (
@@ -54,17 +100,19 @@ export default function CookScreen() {
           <Pressable onPress={() => router.back()} hitSlop={8}>
             <Ionicons name="arrow-back" size={24} color="#111c2d" />
           </Pressable>
-          <AppText variant="h2" color="#111c2d">
-            {`Nấu ăn (${id ?? 'rec-1'})`}
+          <AppText variant="h2" color="#111c2d" style={{ flex: 1 }} numberOfLines={2}>
+            {recipe.title}
           </AppText>
         </XStack>
 
         <ScrollView showsVerticalScrollIndicator={false}>
           <YStack gap={12} style={{ paddingBottom: 24 }}>
             <Card>
-              <YStack gap={12} style={{ alignItems: 'center' }}>
+              <YStack gap={10} style={{ alignItems: 'center' }}>
                 <AppText variant="caption" color="#6c7a71">
-                  Timer rảnh tay
+                  {activeStepNum
+                    ? `Bộ đếm giờ — Bước ${activeStepNum}`
+                    : 'Timer rảnh tay'}
                 </AppText>
                 <AppText variant="h1" color="#006c49">
                   {formattedTime}
@@ -80,7 +128,8 @@ export default function CookScreen() {
                     variant="outline"
                     onPress={() => {
                       setIsRunning(false);
-                      setSecondsLeft(600);
+                      setActiveStepNum(null);
+                      setSecondsLeft(defaultSeconds);
                     }}
                     style={{ flex: 1 }}
                   />
@@ -89,21 +138,81 @@ export default function CookScreen() {
             </Card>
 
             <Card>
-              <YStack gap={10}>
+              <YStack gap={8}>
                 <AppText variant="subhead" color="#111c2d">
-                  Các bước thực hiện
+                  Nguyên liệu sẽ trừ khi hoàn tất
                 </AppText>
-                {STEPS.map((step, idx) => (
-                  <AppText key={idx} variant="body" color="#111c2d">
-                    {step}
+                {recipe.matchedIngredients.map((ing, idx) => (
+                  <AppText key={`${ing.itemId}-${idx}`} variant="caption" color="#006c49">
+                    {`• ${ing.name}: -${ing.quantityUsed}`}
                   </AppText>
                 ))}
               </YStack>
             </Card>
 
+            <Card>
+              <YStack gap={12}>
+                <AppText variant="subhead" color="#111c2d">
+                  Các bước thực hiện
+                </AppText>
+                {recipe.steps.map((step) => (
+                  <YStack key={step.stepNumber} gap={6}>
+                    <AppText variant="body" color="#111c2d">
+                      {`${step.stepNumber}. ${step.instruction}`}
+                    </AppText>
+                    {step.timerSeconds > 0 ? (
+                      <Pressable
+                        onPress={() =>
+                          handleLoadStepTimer(step.stepNumber, step.timerSeconds)
+                        }
+                        style={{
+                          alignSelf: 'flex-start',
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 5,
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: 12,
+                          backgroundColor: '#ecfdf5',
+                          borderWidth: 1,
+                          borderColor: '#10b981',
+                        }}
+                      >
+                        <Ionicons name="timer-outline" size={14} color="#006c49" />
+                        <AppText variant="caption" color="#006c49" weight="700">
+                          {`Đặt ${Math.floor(step.timerSeconds / 60)}:${String(
+                            step.timerSeconds % 60
+                          ).padStart(2, '0')}`}
+                        </AppText>
+                      </Pressable>
+                    ) : null}
+                  </YStack>
+                ))}
+              </YStack>
+            </Card>
+
+            {errorMsg ? (
+              <View
+                style={{
+                  padding: 10,
+                  borderRadius: 8,
+                  backgroundColor: colors.errorSoft,
+                  borderWidth: 1,
+                  borderColor: colors.error,
+                }}
+              >
+                <AppText variant="caption" color="error">
+                  {errorMsg}
+                </AppText>
+              </View>
+            ) : null}
+
             <Button
-              label="Hoàn tất & Trừ kho"
-              onPress={handleFinishAndDeduct}
+              label="Hoàn tất nấu & Trừ kho"
+              loading={saving}
+              onPress={() => {
+                void handleFinishAndDeduct();
+              }}
             />
           </YStack>
         </ScrollView>

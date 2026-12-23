@@ -34,37 +34,37 @@ const SEGMENT_META: Record<
   nearby: {
     title: 'Món ăn gần bạn',
     subtitle: 'Sắp xếp ưu tiên từ gần nhất theo vị trí của bạn',
-    badge: 'C03 • Gần bạn',
+    badge: 'Gần bạn',
   },
   free: {
     title: 'Thực phẩm cho miễn phí 0đ',
     subtitle: 'Chia sẻ trực tiếp từ cộng đồng & hàng xóm sống xanh',
-    badge: 'C09 • Cộng đồng 0đ',
+    badge: 'Cộng đồng 0đ',
   },
   markdown: {
     title: 'Giảm giá cuối ngày 50%–70%',
     subtitle: 'Giải cứu suất ăn ngon từ đối tác trước giờ đóng cửa',
-    badge: 'C10 • Flash Sale',
+    badge: 'Flash Sale',
   },
   surprise: {
     title: 'Khám phá Túi Mù',
     subtitle: 'Bảo đảm EcoSave • Giá trị thực luôn gấp 2–3 lần giá giải cứu',
-    badge: 'C11 • Túi Mù',
+    badge: 'Túi Mù',
   },
   personalized: {
     title: 'Gợi ý dành riêng cho bạn',
     subtitle: 'AI chọn lọc theo khẩu vị, khoảng cách và lịch sử xem',
-    badge: 'C21 • AI Chọn Lọc',
+    badge: 'AI Chọn Lọc',
   },
   wishlist: {
     title: 'Món ăn yêu thích',
     subtitle: 'Danh sách ưu đãi bạn đã thả tim để theo dõi nhanh',
-    badge: 'C19 • Yêu thích',
+    badge: 'Yêu thích',
   },
   recent: {
     title: 'Đã xem gần đây',
     subtitle: 'Tự động lưu lại các món bạn vừa xem chi tiết',
-    badge: 'C20 • Lịch sử xem',
+    badge: 'Lịch sử xem',
   },
 };
 

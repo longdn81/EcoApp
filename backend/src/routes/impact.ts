@@ -11,6 +11,27 @@ const redeemSchema = z.object({
   rewardId: z.string().min(1),
 });
 
+function computeMemberTier(ecoPoints: number) {
+  if (ecoPoints < 500) {
+    return { level: 1, levelTitle: 'Hạt Mầm Xanh', nextLevelPoints: 500 };
+  }
+  if (ecoPoints < 1500) {
+    return { level: 2, levelTitle: 'Xanh Bạc', nextLevelPoints: 1500 };
+  }
+  if (ecoPoints < 3000) {
+    return { level: 3, levelTitle: 'Xanh Vàng', nextLevelPoints: 3000 };
+  }
+  return { level: 4, levelTitle: 'Tiên Phong Xanh', nextLevelPoints: 5000 };
+}
+
+function formatViDateLabel(date: Date): string {
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mi = String(date.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm} ${hh}:${mi}`;
+}
+
 impactRouter.get('/summary', async (req: AuthenticatedRequest, res) => {
   if (!req.userId) {
     res.status(401).json({ error: 'Chưa xác thực người dùng' });
@@ -19,7 +40,10 @@ impactRouter.get('/summary', async (req: AuthenticatedRequest, res) => {
 
   const [user, logs, completedOrdersCount, rewards] = await Promise.all([
     prisma.user.findUnique({ where: { id: req.userId } }),
-    prisma.impactLog.findMany({ where: { userId: req.userId } }),
+    prisma.impactLog.findMany({
+      where: { userId: req.userId },
+      orderBy: { createdAt: 'desc' },
+    }),
     prisma.order.count({
       where: { buyerId: req.userId, status: 'COMPLETED' },
     }),
@@ -33,20 +57,34 @@ impactRouter.get('/summary', async (req: AuthenticatedRequest, res) => {
     logs.reduce((acc, item) => acc + item.foodSavedKg, 0).toFixed(1)
   );
   const moneySavedVnd = logs.reduce((acc, item) => acc + item.moneySaved, 0);
+  const ecoPoints = user?.ecoPoints ?? 0;
+  const tier = computeMemberTier(ecoPoints);
+
+  const pointHistory = logs
+    .filter((item) => item.ecoPointsDelta !== 0)
+    .slice(0, 30)
+    .map((item) => ({
+      id: item.id,
+      title: item.note || 'Giao dịch EcoPoints',
+      pointsDelta: item.ecoPointsDelta,
+      createdAt: item.createdAt.toISOString(),
+      dateLabel: formatViDateLabel(item.createdAt),
+    }));
 
   res.json({
     impact: {
-      mealsRescued: 38 + completedOrdersCount,
+      mealsRescued: completedOrdersCount,
       foodSavedKg,
       co2SavedKg,
       moneySavedVnd,
-      treesEquivalent: Math.max(1, Math.floor(co2SavedKg / 14)),
-      ecoPoints: user?.ecoPoints ?? 0,
-      level: 3,
-      levelTitle: 'Hiệp Sĩ Xanh Cấp 3',
-      nextLevelPoints: 2000,
+      treesEquivalent: Math.max(0, Math.floor(co2SavedKg / 14)),
+      ecoPoints,
+      level: tier.level,
+      levelTitle: tier.levelTitle,
+      nextLevelPoints: tier.nextLevelPoints,
     },
     rewards,
+    pointHistory,
   });
 });
 

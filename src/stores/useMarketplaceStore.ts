@@ -4,6 +4,7 @@ import {
   DEFAULT_FILTERS,
   MOCK_RESCUE_NOTIFICATIONS,
   type FilterState,
+  type MarketplaceItem,
   type MarketplaceOfferType,
   type RescueNotification,
 } from '@/models/marketplace';
@@ -11,6 +12,13 @@ import {
 export type LocationPermissionStatus = 'unknown' | 'granted' | 'denied';
 export type ExploreViewMode = 'list' | 'map';
 export type QuickSegmentFilter = 'all' | MarketplaceOfferType;
+
+export const DEFAULT_USER_COORDS = {
+  latitude: 16.0055,
+  longitude: 108.2625,
+};
+
+export const DEFAULT_AREA_NAME = 'Ngũ Hành Sơn, Đà Nẵng';
 
 interface MarketplaceStore {
   filters: FilterState;
@@ -20,7 +28,12 @@ interface MarketplaceStore {
   recentlyViewedIds: string[];
   notifications: RescueNotification[];
   locationStatus: LocationPermissionStatus;
+  userCoords: { latitude: number; longitude: number };
   manualAddress: string;
+  remoteItems: MarketplaceItem[];
+  isSyncingNearby: boolean;
+  hasAutoSeeded: boolean;
+  nearbyNotice: string;
   recentSearches: string[];
   reservedOfferIds: string[];
   followedMerchantIds: string[];
@@ -35,7 +48,12 @@ interface MarketplaceStore {
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
   setLocationStatus: (status: LocationPermissionStatus) => void;
+  setUserCoords: (coords: { latitude: number; longitude: number }) => void;
   setManualAddress: (address: string) => void;
+  setRemoteItems: (items: MarketplaceItem[]) => void;
+  setIsSyncingNearby: (syncing: boolean) => void;
+  setHasAutoSeeded: (seeded: boolean) => void;
+  setNearbyNotice: (notice: string) => void;
   addRecentSearch: (keyword: string) => void;
   clearRecentSearches: () => void;
   reserveOffer: (offerId: string) => void;
@@ -46,11 +64,16 @@ export const useMarketplaceStore = create<MarketplaceStore>((set) => ({
   filters: DEFAULT_FILTERS,
   viewMode: 'list',
   selectedSegment: 'all',
-  wishlistIds: ['c-item-1'],
-  recentlyViewedIds: ['c-item-2'],
+  wishlistIds: [],
+  recentlyViewedIds: [],
   notifications: MOCK_RESCUE_NOTIFICATIONS,
   locationStatus: 'unknown',
-  manualAddress: 'Phường Thảo Điền, TP. Thủ Đức',
+  userCoords: DEFAULT_USER_COORDS,
+  manualAddress: DEFAULT_AREA_NAME,
+  remoteItems: [],
+  isSyncingNearby: false,
+  hasAutoSeeded: false,
+  nearbyNotice: '',
   recentSearches: ['Bánh mì', 'Túi mù', 'Rau củ 0đ'],
   reservedOfferIds: [],
   followedMerchantIds: ['mer-1'],
@@ -106,7 +129,17 @@ export const useMarketplaceStore = create<MarketplaceStore>((set) => ({
 
   setLocationStatus: (locationStatus) => set({ locationStatus }),
 
+  setUserCoords: (userCoords) => set({ userCoords }),
+
   setManualAddress: (manualAddress) => set({ manualAddress }),
+
+  setRemoteItems: (remoteItems) => set({ remoteItems }),
+
+  setIsSyncingNearby: (isSyncingNearby) => set({ isSyncingNearby }),
+
+  setHasAutoSeeded: (hasAutoSeeded) => set({ hasAutoSeeded }),
+
+  setNearbyNotice: (nearbyNotice) => set({ nearbyNotice }),
 
   addRecentSearch: (keyword) =>
     set((state) => {

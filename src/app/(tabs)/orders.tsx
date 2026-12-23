@@ -23,7 +23,7 @@ const FILTERS: { key: OrderFilter; label: string }[] = [
   { key: 'ALL', label: 'Tất cả' },
   { key: 'CONFIRMED', label: 'Sẵn sàng nhận' },
   { key: 'PENDING', label: 'Chờ duyệt' },
-  { key: 'COMPLETED', label: 'Hoàn tất (D24)' },
+  { key: 'COMPLETED', label: 'Hoàn tất' },
   { key: 'CANCELLED', label: 'Đã hủy' },
 ];
 
@@ -56,7 +56,7 @@ export default function OrdersScreen() {
               Đơn hàng & Lịch sử
             </AppText>
             <AppText variant="caption" color="textMuted" numberOfLines={1}>
-              Theo dõi giữ chỗ, mã QR & lịch sử giải cứu (D24)
+              Theo dõi giữ chỗ, mã QR & lịch sử giải cứu
             </AppText>
           </YStack>
 
@@ -164,7 +164,7 @@ export default function OrdersScreen() {
                   <XStack gap={8}>
                     {order.status !== 'COMPLETED' && order.status !== 'CANCELLED' ? (
                       <Button
-                        label="Mở mã QR (D20)"
+                        label="Mở mã QR"
                         onPress={() =>
                           router.push(`/orders/qr/${order.id}` as Href)
                         }
@@ -174,8 +174,8 @@ export default function OrdersScreen() {
                     <Button
                       label={
                         order.status === 'COMPLETED' && !order.reviewed
-                          ? 'Đánh giá 1–5 sao (D25)'
-                          : 'Chi tiết đơn (D19)'
+                          ? 'Đánh giá 1–5 sao'
+                          : 'Chi tiết đơn'
                       }
                       variant="outline"
                       onPress={() => router.push(`/orders/${order.id}` as Href)}

@@ -1,11 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter, type Href } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,20 +21,24 @@ import { colors } from '@/core/theme/colors';
 import { radius } from '@/core/theme/radius';
 import { spacing } from '@/core/theme/spacing';
 import { useImpactSummaryQuery } from '@/hooks/useEcoSaveQueries';
+import { useMarketplaceController } from '@/hooks/useMarketplaceController';
 import { formatVnd } from '@/models/marketplace';
 import type { RewardVoucher } from '@/models/ordersAndImpact';
-import { AppText, Button } from '@/shared/components';
 import { ecosaveApi } from '@/services/api/ecosaveApi';
+import { authRepository } from '@/services/repositories/authRepository';
+import { AppText, Button, Input } from '@/shared/components';
+import { useAppStore } from '@/stores/useAppStore';
 import { useEcoSaveStore } from '@/stores/useEcoSaveStore';
+import { useMarketplaceStore } from '@/stores/useMarketplaceStore';
 
 type ModuleETab = 'E01' | 'E02' | 'E03' | 'E04' | 'E05';
 
 const E_TABS: { key: ModuleETab; label: string }[] = [
-  { key: 'E01', label: 'E01 Tác động' },
-  { key: 'E02', label: 'E02 Điểm & Huy hiệu' },
-  { key: 'E03', label: 'E03 Đổi thưởng' },
-  { key: 'E04', label: 'E04 Cửa hàng' },
-  { key: 'E05', label: 'E05 Cài đặt' },
+  { key: 'E01', label: 'Tác động' },
+  { key: 'E02', label: 'Điểm & Huy hiệu' },
+  { key: 'E03', label: 'Đổi thưởng' },
+  { key: 'E04', label: 'Cửa hàng' },
+  { key: 'E05', label: 'Cài đặt' },
 ];
 
 const REWARD_CATS: ('Tất cả' | RewardVoucher['category'])[] = [
@@ -65,12 +71,156 @@ export default function ProfileScreen() {
   );
   const toggleMerchantOpen = useEcoSaveStore((s) => s.toggleMerchantOpen);
   const updateSettings = useEcoSaveStore((s) => s.updateSettings);
+  const syncImpactFromBackend = useEcoSaveStore((s) => s.syncImpactFromBackend);
+  const currentUser = useAppStore((s) => s.currentUser);
+  const setAuthSession = useAppStore((s) => s.setAuthSession);
+  const updateCurrentUser = useAppStore((s) => s.updateCurrentUser);
+  const authToken = useAppStore((s) => s.authToken);
+  const setManualAddress = useMarketplaceStore((s) => s.setManualAddress);
+  const marketplaceController = useMarketplaceController();
 
   const [activeTab, setActiveTab] = useState<ModuleETab>('E01');
   const [rewardCat, setRewardCat] = useState<'Tất cả' | RewardVoucher['category']>('Tất cả');
   const [redeemFeedback, setRedeemFeedback] = useState<string>('');
   const [shareModalVisible, setShareModalVisible] = useState<boolean>(false);
   const [uploadingAvatar, setUploadingAvatar] = useState<boolean>(false);
+  const [editModalVisible, setEditModalVisible] = useState<boolean>(false);
+  const [editName, setEditName] = useState<string>('');
+  const [editPhone, setEditPhone] = useState<string>('');
+  const [editAddress, setEditAddress] = useState<string>('');
+  const [editAvatar, setEditAvatar] = useState<string>('');
+  const [savingProfile, setSavingProfile] = useState<boolean>(false);
+  const [uploadingEditAvatar, setUploadingEditAvatar] = useState<boolean>(false);
+  const [fetchingGps, setFetchingGps] = useState<boolean>(false);
+  const [editError, setEditError] = useState<string>('');
+  const [profileFeedback, setProfileFeedback] = useState<string>('');
+
+  useEffect(() => {
+    let active = true;
+    authRepository
+      .getMe()
+      .then(({ user }) => {
+        if (!active) return;
+        if (authToken) {
+          setAuthSession(authToken, user);
+        } else {
+          useAppStore.setState({ currentUser: user });
+        }
+        updateSettings({
+          fullName: user.name,
+          email: user.email,
+          phone: user.phone || settings.phone,
+          areaLabel: user.address || settings.areaLabel,
+          avatarUrl: user.avatar || settings.avatarUrl,
+        });
+      })
+      .catch(() => {
+        // Keep cached settings if offline
+      });
+    void syncImpactFromBackend();
+    return () => {
+      active = false;
+    };
+    // Run once on mount to hydrate profile and points from MongoDB
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const openEditProfileModal = () => {
+    setEditError('');
+    setProfileFeedback('');
+    setEditName(currentUser?.name || settings.fullName);
+    setEditPhone(currentUser?.phone ?? settings.phone);
+    setEditAddress(currentUser?.address ?? settings.areaLabel);
+    setEditAvatar(currentUser?.avatar || settings.avatarUrl || '');
+    setEditModalVisible(true);
+  };
+
+  const handleUploadEditAvatar = async () => {
+    setEditError('');
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setEditError('Cần cấp quyền thư viện ảnh để đổi ảnh đại diện.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.7,
+        base64: true,
+      });
+      const asset = result.assets?.[0];
+      if (result.canceled || !asset) return;
+      setEditAvatar(asset.uri);
+      setUploadingEditAvatar(true);
+      const uploaded = await ecosaveApi.uploadImageToCloudinary(
+        { uri: asset.uri, base64: asset.base64, mimeType: asset.mimeType },
+        'avatars'
+      );
+      setUploadingEditAvatar(false);
+      if (uploaded) {
+        setEditAvatar(uploaded.url);
+      } else {
+        setEditError('Không thể tải ảnh lên Cloudinary. Vui lòng thử lại.');
+      }
+    } catch {
+      setUploadingEditAvatar(false);
+      setEditError('Không thể mở thư viện ảnh.');
+    }
+  };
+
+  const handleFillGpsAddress = async () => {
+    setEditError('');
+    setFetchingGps(true);
+    try {
+      const ok = await marketplaceController.requestLocationAccess();
+      if (ok) {
+        setEditAddress(useMarketplaceStore.getState().manualAddress);
+      }
+    } finally {
+      setFetchingGps(false);
+    }
+  };
+
+  const handleSaveProfile = async () => {
+    setEditError('');
+    const trimmedName = editName.trim();
+    if (trimmedName.length < 2) {
+      setEditError('Họ và tên cần tối thiểu 2 ký tự.');
+      return;
+    }
+    const avatarToSend = /^https?:\/\//i.test(editAvatar.trim())
+      ? editAvatar.trim()
+      : undefined;
+
+    setSavingProfile(true);
+    try {
+      const { user } = await authRepository.updateProfile({
+        name: trimmedName,
+        phone: editPhone.trim(),
+        address: editAddress.trim(),
+        ...(avatarToSend ? { avatar: avatarToSend } : {}),
+      });
+      updateCurrentUser(user);
+      updateSettings({
+        fullName: user.name,
+        email: user.email,
+        phone: user.phone || '',
+        areaLabel: user.address || settings.areaLabel,
+        avatarUrl: user.avatar || settings.avatarUrl,
+      });
+      if (user.address) {
+        setManualAddress(user.address);
+      }
+      setProfileFeedback('Đã lưu thay đổi hồ sơ vào hệ thống!');
+      setEditModalVisible(false);
+    } catch (error) {
+      setEditError(
+        error instanceof Error ? error.message : 'Không thể lưu hồ sơ lúc này.'
+      );
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   const handleUploadAvatar = async () => {
     try {
@@ -78,19 +228,26 @@ export default function ProfileScreen() {
       if (!perm.granted) return;
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
-        quality: 0.8,
+        quality: 0.7,
+        base64: true,
       });
-      if (result.canceled || !result.assets[0]) return;
-      const localUri = result.assets[0].uri;
-      updateSettings({ avatarUrl: localUri });
+      const asset = result.assets?.[0];
+      if (result.canceled || !asset) return;
+      updateSettings({ avatarUrl: asset.uri });
       setUploadingAvatar(true);
       const uploaded = await ecosaveApi.uploadImageToCloudinary(
-        localUri,
+        { uri: asset.uri, base64: asset.base64, mimeType: asset.mimeType },
         'avatars'
       );
       setUploadingAvatar(false);
       if (uploaded) {
         updateSettings({ avatarUrl: uploaded.url });
+        try {
+          const { user } = await authRepository.updateProfile({ avatar: uploaded.url });
+          updateCurrentUser(user);
+        } catch {
+          // Keep preview if profile patch fails
+        }
       }
     } catch {
       setUploadingAvatar(false);
@@ -241,7 +398,7 @@ export default function ProfileScreen() {
                     {`Tương đương trồng ${impact.treesEquivalent} cây xanh trưởng thành`}
                   </AppText>
                   <AppText variant="caption" color="textMuted">
-                    Mỗi mã QR quét hoàn tất ở D22 sẽ tự động cộng dồn vào biểu đồ tác động này.
+                    Mỗi mã QR quét hoàn tất sẽ tự động cộng dồn vào biểu đồ tác động này.
                   </AppText>
                 </YStack>
               </View>
@@ -479,7 +636,7 @@ export default function ProfileScreen() {
                       Đang mở cửa nhận đơn
                     </AppText>
                     <AppText variant="caption" color="textMuted">
-                      Hiển thị cửa hàng trên Radar Cứu Trợ (C02)
+                      Hiển thị cửa hàng trên Radar Cứu Trợ
                     </AppText>
                   </YStack>
                   <Switch
@@ -539,18 +696,18 @@ export default function ProfileScreen() {
 
               <YStack gap={10}>
                 <Button
-                  label="Quét mã QR giao món (D22)"
+                  label="Quét mã QR giao món"
                   onPress={() => router.push('/orders/scan-qr' as Href)}
                 />
                 <XStack gap={8}>
                   <Button
-                    label="Tin đăng (D11)"
+                    label="Tin đăng"
                     variant="outline"
                     onPress={() => router.push('/post/my-listings' as Href)}
                     style={styles.flex1}
                   />
                   <Button
-                    label="Duyệt yêu cầu (D13)"
+                    label="Duyệt yêu cầu"
                     variant="outline"
                     onPress={() => router.push('/post/requests' as Href)}
                     style={styles.flex1}
@@ -590,13 +747,28 @@ export default function ProfileScreen() {
                       {settings.fullName}
                     </AppText>
                     <AppText variant="caption" color="textMuted" numberOfLines={1}>
-                      {`${settings.email} • ${settings.phone}`}
+                      {`${settings.email}${settings.phone ? ` • ${settings.phone}` : ''}`}
                     </AppText>
                     <AppText variant="caption" color="primaryDark" weight="600" numberOfLines={1}>
                       {settings.areaLabel}
                     </AppText>
                   </YStack>
                 </XStack>
+
+                {profileFeedback ? (
+                  <View style={styles.feedbackBox}>
+                    <Ionicons name="checkmark-circle" size={16} color={colors.primary} />
+                    <AppText variant="caption" color="primaryDark" weight="600" style={styles.flex1}>
+                      {profileFeedback}
+                    </AppText>
+                  </View>
+                ) : null}
+
+                <Button
+                  label="Chỉnh sửa hồ sơ"
+                  variant="outline"
+                  onPress={openEditProfileModal}
+                />
               </View>
 
               <View style={styles.card}>
@@ -691,14 +863,142 @@ export default function ProfileScreen() {
               <Button
                 label="Đăng xuất tài khoản"
                 variant="outline"
-                onPress={() => router.replace('/(auth)/login' as Href)}
+                onPress={() => {
+                  void authRepository.logout();
+                  router.replace('/(auth)/login' as Href);
+                }}
               />
             </YStack>
           ) : null}
         </ScrollView>
       </YStack>
 
-      {/* E01 Share Impact Modal */}
+      {/* Edit Profile Modal */}
+      <Modal
+        visible={editModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setEditModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.sheetOverlay}
+        >
+          <View
+            style={[
+              styles.editSheet,
+              { paddingBottom: Math.max(insets.bottom, 16) + 8 },
+            ]}
+          >
+            <XStack style={styles.spaceBetween}>
+              <AppText variant="subhead" color="text" weight="700">
+                Chỉnh sửa hồ sơ
+              </AppText>
+              <Pressable
+                onPress={() => setEditModalVisible(false)}
+                hitSlop={8}
+                accessibilityRole="button"
+              >
+                <Ionicons name="close" size={22} color={colors.textMuted} />
+              </Pressable>
+            </XStack>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.editSheetScroll}
+            >
+              <XStack gap={12} style={styles.inlineCenter}>
+                <View style={styles.avatarLg}>
+                  {editAvatar ? (
+                    <Image source={{ uri: editAvatar }} style={styles.avatarImg} />
+                  ) : (
+                    <Ionicons name="person" size={26} color={colors.primaryDark} />
+                  )}
+                  {uploadingEditAvatar ? (
+                    <View style={styles.avatarOverlay}>
+                      <ActivityIndicator size="small" color={colors.white} />
+                    </View>
+                  ) : null}
+                </View>
+                <Button
+                  label={uploadingEditAvatar ? 'Đang tải...' : 'Đổi ảnh đại diện'}
+                  variant="outline"
+                  disabled={uploadingEditAvatar}
+                  onPress={() => {
+                    void handleUploadEditAvatar();
+                  }}
+                  style={styles.flex1}
+                />
+              </XStack>
+
+              <Input
+                label="Họ và tên *"
+                value={editName}
+                onChangeText={setEditName}
+                placeholder="Nhập họ và tên"
+              />
+
+              <Input
+                label="Số điện thoại"
+                value={editPhone}
+                onChangeText={setEditPhone}
+                keyboardType="phone-pad"
+                placeholder="VD: 0901234567"
+              />
+
+              <Input
+                label="Địa chỉ mặc định"
+                value={editAddress}
+                onChangeText={setEditAddress}
+                placeholder="VD: Ngũ Hành Sơn, Đà Nẵng"
+              />
+
+              <Button
+                label={
+                  fetchingGps
+                    ? 'Đang lấy vị trí GPS...'
+                    : 'Lấy địa chỉ GPS hiện tại'
+                }
+                variant="outline"
+                loading={fetchingGps}
+                disabled={fetchingGps}
+                onPress={() => {
+                  void handleFillGpsAddress();
+                }}
+              />
+
+              <View style={styles.readOnlyBox}>
+                <AppText variant="caption" color="textMuted">
+                  Email đăng nhập (không thể thay đổi)
+                </AppText>
+                <AppText variant="body" color="text" weight="600">
+                  {currentUser?.email || settings.email}
+                </AppText>
+              </View>
+
+              {editError ? (
+                <View style={styles.errorBox}>
+                  <AppText variant="caption" color="error">
+                    {editError}
+                  </AppText>
+                </View>
+              ) : null}
+
+              <Button
+                label="Lưu thay đổi"
+                loading={savingProfile}
+                disabled={savingProfile || uploadingEditAvatar}
+                onPress={() => {
+                  void handleSaveProfile();
+                }}
+              />
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Share Impact Modal */}
       <Modal
         visible={shareModalVisible}
         transparent
@@ -980,5 +1280,38 @@ const styles = StyleSheet.create({
     padding: 24,
     alignItems: 'center',
     gap: 12,
+  },
+  sheetOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(17,24,39,0.5)',
+    justifyContent: 'flex-end',
+  },
+  editSheet: {
+    maxHeight: '88%',
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: spacing.md,
+    gap: 12,
+  },
+  editSheetScroll: {
+    gap: 12,
+    paddingBottom: 12,
+  },
+  readOnlyBox: {
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    gap: 2,
+  },
+  errorBox: {
+    backgroundColor: colors.errorSoft,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.error,
+    padding: 10,
   },
 });

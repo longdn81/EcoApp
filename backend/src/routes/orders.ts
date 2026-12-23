@@ -55,6 +55,66 @@ ordersRouter.post('/', async (req: AuthenticatedRequest, res) => {
       ? parsed.data.listingId
       : undefined;
 
+  const isPointsPayment = parsed.data.paymentMethod === 'ECOPOINTS';
+  const pointsRequired = isPointsPayment
+    ? Math.max(0, Math.round(parsed.data.totalPrice / 50))
+    : 0;
+
+  if (isPointsPayment && pointsRequired > 0) {
+    const buyer = await prisma.user.findUnique({ where: { id: req.userId } });
+    if (!buyer || buyer.ecoPoints < pointsRequired) {
+      res.status(400).json({
+        error: 'Số dư EcoPoints không đủ để thanh toán đơn hàng này',
+      });
+      return;
+    }
+
+    const order = await prisma.$transaction(async (tx) => {
+      const created = await tx.order.create({
+        data: {
+          buyerId: req.userId!,
+          listingId,
+          orderCode,
+          qrCodeToken,
+          title: parsed.data.title,
+          merchantName: parsed.data.merchantName,
+          pickupAddress: parsed.data.pickupAddress,
+          pickupSlot: parsed.data.pickupSlot,
+          quantity: parsed.data.quantity,
+          totalPrice: parsed.data.totalPrice,
+          paymentMethod: parsed.data.paymentMethod,
+          ecoPointsSpent: pointsRequired,
+          status: 'CONFIRMED',
+          co2SavedKg: parsed.data.co2SavedKg,
+          foodSavedKg: parsed.data.foodSavedKg,
+          moneySavedVnd: parsed.data.moneySavedVnd,
+        },
+      });
+
+      await tx.user.update({
+        where: { id: req.userId! },
+        data: { ecoPoints: { decrement: pointsRequired } },
+      });
+
+      await tx.impactLog.create({
+        data: {
+          userId: req.userId!,
+          orderId: created.id,
+          co2SavedKg: 0,
+          foodSavedKg: 0,
+          moneySaved: 0,
+          ecoPointsDelta: -pointsRequired,
+          note: `Thanh toán đơn ${orderCode} bằng EcoPoints`,
+        },
+      });
+
+      return created;
+    });
+
+    res.status(201).json(order);
+    return;
+  }
+
   const order = await prisma.order.create({
     data: {
       buyerId: req.userId,
@@ -68,6 +128,7 @@ ordersRouter.post('/', async (req: AuthenticatedRequest, res) => {
       quantity: parsed.data.quantity,
       totalPrice: parsed.data.totalPrice,
       paymentMethod: parsed.data.paymentMethod,
+      ecoPointsSpent: 0,
       status: 'CONFIRMED',
       co2SavedKg: parsed.data.co2SavedKg,
       foodSavedKg: parsed.data.foodSavedKg,
@@ -114,6 +175,41 @@ ordersRouter.patch('/:id/approve', async (req, res) => {
   const nextStatus =
     parsed.data.decision === 'APPROVED' ? 'CONFIRMED' : 'CANCELLED';
 
+  if (
+    nextStatus === 'CANCELLED' &&
+    existing.status !== 'CANCELLED' &&
+    existing.ecoPointsSpent > 0
+  ) {
+    const updated = await prisma.$transaction(async (tx) => {
+      const cancelledOrder = await tx.order.update({
+        where: { id },
+        data: { status: 'CANCELLED' },
+      });
+
+      await tx.user.update({
+        where: { id: existing.buyerId },
+        data: { ecoPoints: { increment: existing.ecoPointsSpent } },
+      });
+
+      await tx.impactLog.create({
+        data: {
+          userId: existing.buyerId,
+          orderId: existing.id,
+          co2SavedKg: 0,
+          foodSavedKg: 0,
+          moneySaved: 0,
+          ecoPointsDelta: existing.ecoPointsSpent,
+          note: `Hoàn EcoPoints do hủy đơn ${existing.orderCode}`,
+        },
+      });
+
+      return cancelledOrder;
+    });
+
+    res.json(updated);
+    return;
+  }
+
   const updated = await prisma.order.update({
     where: { id },
     data: { status: nextStatus },
@@ -137,12 +233,25 @@ ordersRouter.post('/verify-qr', async (req, res) => {
     return;
   }
 
-  if (order.status === 'COMPLETED') {
-    res.json({ order, ecoPointsAwarded: 0, alreadyCompleted: true });
+  if (order.status === 'CANCELLED') {
+    res.status(400).json({ error: 'Đơn hàng đã bị hủy, không thể xác thực QR' });
     return;
   }
 
-  const pointsAwarded = 25;
+  if (order.status === 'COMPLETED') {
+    res.json({ order, ecoPointsAwarded: 0, sellerPointsAwarded: 0, alreadyCompleted: true });
+    return;
+  }
+
+  const buyerPointsAwarded = 25;
+  const sellerBonusPoints = 15;
+  const linkedListing = order.listingId
+    ? await prisma.foodListing.findUnique({ where: { id: order.listingId } })
+    : null;
+  const rewardSellerId =
+    linkedListing && linkedListing.sellerId !== order.buyerId
+      ? linkedListing.sellerId
+      : null;
 
   const result = await prisma.$transaction(async (tx) => {
     const completedOrder = await tx.order.update({
@@ -152,7 +261,7 @@ ordersRouter.post('/verify-qr', async (req, res) => {
 
     const updatedUser = await tx.user.update({
       where: { id: order.buyerId },
-      data: { ecoPoints: { increment: pointsAwarded } },
+      data: { ecoPoints: { increment: buyerPointsAwarded } },
     });
 
     const impactLog = await tx.impactLog.create({
@@ -162,17 +271,37 @@ ordersRouter.post('/verify-qr', async (req, res) => {
         co2SavedKg: order.co2SavedKg,
         foodSavedKg: order.foodSavedKg,
         moneySaved: order.moneySavedVnd,
-        ecoPointsDelta: pointsAwarded,
+        ecoPointsDelta: buyerPointsAwarded,
         note: `Hoàn tất nhận đơn ${order.orderCode}`,
       },
     });
+
+    if (rewardSellerId) {
+      await tx.user.update({
+        where: { id: rewardSellerId },
+        data: { ecoPoints: { increment: sellerBonusPoints } },
+      });
+
+      await tx.impactLog.create({
+        data: {
+          userId: rewardSellerId,
+          orderId: order.id,
+          co2SavedKg: 0,
+          foodSavedKg: 0,
+          moneySaved: 0,
+          ecoPointsDelta: sellerBonusPoints,
+          note: `Hoàn tất giao đơn ${order.orderCode}`,
+        },
+      });
+    }
 
     return { completedOrder, updatedUser, impactLog };
   });
 
   res.json({
     order: result.completedOrder,
-    ecoPointsAwarded: pointsAwarded,
+    ecoPointsAwarded: buyerPointsAwarded,
+    sellerPointsAwarded: rewardSellerId ? sellerBonusPoints : 0,
     ecoPointsTotal: result.updatedUser.ecoPoints,
     impactLog: result.impactLog,
   });

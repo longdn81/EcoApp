@@ -12,6 +12,9 @@ model User {
   email        String          @unique
   passwordHash String
   name         String
+  phone        String          @default("")
+  address      String          @default("")
+  avatar       String          @default("")
   role         String          @default("USER")
   ecoPoints    Int             @default(1250)
   createdAt    DateTime        @default(now())
@@ -21,13 +24,34 @@ model User {
   impactLogs   ImpactLog[]
   reviews      Review[]
   vouchers     RewardVoucher[]
+  pantryItems  PantryItem[]
+}
+
+model PantryItem {
+  id               String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId           String   @db.ObjectId
+  name             String
+  category         String   @default("Nhập thủ công")
+  icon             String   @default("other")
+  zone             String   @default("fridge") // fridge | freezer | pantry
+  quantity         Float    @default(1)
+  unit             String   @default("phần")
+  expiryDays       Int      @default(5)
+  freshnessPercent Int      @default(100)
+  iconName         String   @default("nutrition-outline")
+  createdAt        DateTime @default(now())
+
+  user             User     @relation(fields: [userId], references: [id])
 }
 
 model FoodListing {
   id                String   @id @default(auto()) @map("_id") @db.ObjectId
   sellerId          String   @db.ObjectId
+  merchantName      String   @default("EcoSave Partner")
   title             String
   description       String
+  category          String   @default("Bánh mì")
+  icon              String   @default("other")
   shareType         String   @default("discount")
   imageUrl          String
   quantity          Int
@@ -36,7 +60,10 @@ model FoodListing {
   rescuePrice       Int
   pickupSlot        String
   pickupAddress     String
+  address           String   @default("")
   pickupNotes       String   @default("")
+  latitude          Float    @default(16.0055)
+  longitude         Float    @default(108.2625)
   status            String   @default("ACTIVE")
   co2PerPortionKg   Float    @default(1.3)
   createdAt         DateTime @default(now())
@@ -57,6 +84,7 @@ model Order {
   quantity      Int      @default(1)
   totalPrice    Int      @default(0)
   paymentMethod String   @default("MOMO")
+  ecoPointsSpent Int     @default(0)
   qrCodeToken   String   @unique
   status        String   @default("PENDING") // PENDING | CONFIRMED | COMPLETED | CANCELLED
   co2SavedKg    Float    @default(1.4)

@@ -1,10 +1,11 @@
-import React, { useMemo } from 'react';
-import { Pressable, View } from 'react-native';
+import React, { useEffect, useMemo } from 'react';
+import { Pressable, Text, View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { ScrollView, XStack, YStack } from 'tamagui';
 
+import { resolveFoodIcon } from '@/constants/foodIcons';
 import { AppText, Button, Card } from '@/shared/components';
 import { usePantryStore, type PantryZone } from '@/stores/usePantryStore';
 
@@ -17,7 +18,11 @@ const ZONES: { key: 'all' | PantryZone; label: string }[] = [
 
 export default function PantryDashboardScreen() {
   const router = useRouter();
-  const { items, selectedZone, setSelectedZone } = usePantryStore();
+  const { items, selectedZone, setSelectedZone, hydratePantry } = usePantryStore();
+
+  useEffect(() => {
+    void hydratePantry();
+  }, [hydratePantry]);
 
   const filteredItems = useMemo(
     () =>
@@ -159,6 +164,7 @@ export default function PantryDashboardScreen() {
           <YStack gap={10}>
             {filteredItems.map((item) => {
               const isUrgent = item.expiryDays <= 2;
+              const foodIcon = resolveFoodIcon(item.icon, item.iconName, item.name);
               const barColor =
                 item.freshnessPercent >= 70
                   ? '#10b981'
@@ -175,11 +181,20 @@ export default function PantryDashboardScreen() {
                     <YStack gap={8}>
                       <XStack style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                         <XStack gap={10} style={{ alignItems: 'center', flex: 1 }}>
-                          <Ionicons
-                            name={item.iconName as keyof typeof Ionicons.glyphMap}
-                            size={22}
-                            color="#006c49"
-                          />
+                          <View
+                            style={{
+                              width: 40,
+                              height: 40,
+                              borderRadius: 10,
+                              backgroundColor: '#ecfdf5',
+                              borderWidth: 1,
+                              borderColor: '#d1fae5',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <Text style={{ fontSize: 22 }}>{foodIcon.emoji}</Text>
+                          </View>
                           <YStack flex={1}>
                             <AppText variant="subhead" color="#111c2d">
                               {item.name}

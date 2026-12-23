@@ -25,6 +25,10 @@ import {
   type UserSettingsState,
 } from '@/models/ordersAndImpact';
 import { ecosaveApi } from '@/services/api/ecosaveApi';
+import { queryClient } from '@/services/queryClient';
+import { useAppStore } from '@/stores/useAppStore';
+
+const OBJECT_ID_REGEX = /^[a-fA-F0-9]{24}$/;
 
 export interface CreateOrderInput {
   offerId: string;
@@ -74,6 +78,7 @@ interface EcoSaveStore {
   toggleMerchantSurpriseBag: () => void;
   toggleMerchantOpen: () => void;
   updateSettings: (patch: Partial<UserSettingsState>) => void;
+  syncImpactFromBackend: () => Promise<void>;
   hydrateFromBackend: () => Promise<void>;
 }
 
@@ -95,59 +100,63 @@ export const useEcoSaveStore = create<EcoSaveStore>((set, get) => ({
   resetDraft: () => set({ draft: DEFAULT_LISTING_DRAFT }),
 
   createListing: async (draft) => {
-    const orig = Number(draft.originalPrice) || 0;
-    const rescue = draft.shareType === 'free' ? 0 : Number(draft.rescuePrice) || 0;
-    const localListing: FoodListing = {
-      id: `lst-${Date.now()}`,
-      title: draft.title.trim() || 'Thực phẩm cứu trợ EcoSave',
-      description:
-        draft.description.trim() || 'Thực phẩm tươi sạch, ưu tiên nhận trong ngày.',
+    const orig = Math.round(Number(draft.originalPrice) || 0);
+    const rescue =
+      draft.shareType === 'free' ? 0 : Math.round(Number(draft.rescuePrice) || 0);
+    const quantity = Math.max(1, Math.round(Number(draft.quantity) || 1));
+    const title = draft.title.trim() || 'Thực phẩm cứu trợ EcoSave';
+    const description =
+      draft.description.trim() || 'Thực phẩm tươi sạch, ưu tiên nhận trong ngày.';
+
+    const remote = await ecosaveApi.createListing({
+      title,
+      description,
       shareType: draft.shareType,
       imageUrl: draft.imageUrl,
-      quantity: draft.quantity,
-      remainingQuantity: draft.quantity,
+      quantity,
       originalPrice: orig,
       rescuePrice: rescue,
       pickupSlot: draft.pickupSlot,
       pickupAddress: draft.pickupAddress,
+      address: draft.pickupAddress,
       pickupNotes: draft.pickupNotes,
-      status: 'ACTIVE',
-      co2PerPortionKg: 1.3,
+      latitude: draft.latitude ?? 16.0055,
+      longitude: draft.longitude ?? 108.2625,
+      merchantName: useAppStore.getState().currentUser?.name || 'Cộng đồng EcoSave',
+      category: draft.category || 'Bánh mì',
+      icon: draft.icon || 'other',
+      ...(draft.pantryItemId ? { pantryItemId: draft.pantryItemId } : {}),
+    });
+
+    const savedListing: FoodListing = {
+      id: remote.id,
+      title: remote.title ?? title,
+      description: remote.description ?? description,
+      shareType: remote.shareType ?? draft.shareType,
+      imageUrl: remote.imageUrl ?? draft.imageUrl,
+      quantity: remote.quantity ?? quantity,
+      remainingQuantity: remote.remainingQuantity ?? quantity,
+      originalPrice: remote.originalPrice ?? orig,
+      rescuePrice: remote.rescuePrice ?? rescue,
+      pickupSlot: remote.pickupSlot ?? draft.pickupSlot,
+      pickupAddress: remote.pickupAddress ?? draft.pickupAddress,
+      pickupNotes: remote.pickupNotes ?? draft.pickupNotes,
+      status: remote.status ?? 'ACTIVE',
+      co2PerPortionKg: remote.co2PerPortionKg ?? 1.3,
       createdAt: 'Vừa đăng',
       requestsCount: 0,
     };
 
     set((state) => ({
-      listings: [localListing, ...state.listings],
+      listings: [savedListing, ...state.listings],
       merchant: {
         ...state.merchant,
         activeListingsCount: state.merchant.activeListingsCount + 1,
       },
     }));
 
-    const remote = await ecosaveApi.createListing({
-      title: localListing.title,
-      description: localListing.description,
-      shareType: localListing.shareType,
-      imageUrl: localListing.imageUrl,
-      quantity: localListing.quantity,
-      originalPrice: localListing.originalPrice,
-      rescuePrice: localListing.rescuePrice,
-      pickupSlot: localListing.pickupSlot,
-      pickupAddress: localListing.pickupAddress,
-      pickupNotes: localListing.pickupNotes,
-    });
-
-    if (remote) {
-      set((state) => ({
-        listings: state.listings.map((item) =>
-          item.id === localListing.id ? { ...localListing, id: remote.id } : item
-        ),
-      }));
-      return { ...localListing, id: remote.id };
-    }
-
-    return localListing;
+    void get().syncImpactFromBackend();
+    return savedListing;
   },
 
   updateListing: async (id, patch) => {
@@ -253,38 +262,77 @@ export const useEcoSaveStore = create<EcoSaveStore>((set, get) => ({
             : o
         ),
       }));
+      void get().syncImpactFromBackend();
       return { ...newOrder, id: remote.id, qrCodeToken: remote.qrCodeToken };
     }
 
+    void get().syncImpactFromBackend();
     return newOrder;
   },
 
   verifyQrOrder: async (qrCodeToken) => {
     const clean = qrCodeToken.trim().toUpperCase();
-    const target = get().orders.find(
+    const remote = await ecosaveApi.verifyQrOrder(clean);
+    const localTarget = get().orders.find(
       (o) => o.qrCodeToken.toUpperCase() === clean
     );
+    const target = remote?.order
+      ? ({
+          ...localTarget,
+          ...remote.order,
+          distanceLabel: localTarget?.distanceLabel ?? 'Gần bạn',
+          offerId: localTarget?.offerId ?? '',
+          ecoPointsEarned:
+            remote.ecoPointsAwarded || localTarget?.ecoPointsEarned || 25,
+          holdExpiresAtMs: localTarget?.holdExpiresAtMs ?? Date.now(),
+          status: 'COMPLETED',
+        } as RescueOrder)
+      : localTarget;
+
     if (!target) return null;
 
-    if (target.status === 'COMPLETED') {
-      return target;
+    if (localTarget?.status === 'COMPLETED' && !remote?.ecoPointsAwarded) {
+      return localTarget;
     }
 
     const updatedOrder: RescueOrder = { ...target, status: 'COMPLETED' };
-    const pointsAwarded = target.ecoPointsEarned || 25;
+    const pointsAwarded =
+      remote?.ecoPointsAwarded ?? target.ecoPointsEarned ?? 25;
 
     set((state) => {
-      const nextCo2 = Number((state.impact.co2SavedKg + target.co2SavedKg).toFixed(1));
-      const nextFood = Number((state.impact.foodSavedKg + target.foodSavedKg).toFixed(1));
+      const exists = state.orders.some(
+        (o) =>
+          o.id === updatedOrder.id ||
+          o.qrCodeToken.toUpperCase() === clean
+      );
+      const nextOrders = exists
+        ? state.orders.map((o) =>
+            o.id === updatedOrder.id || o.qrCodeToken.toUpperCase() === clean
+              ? updatedOrder
+              : o
+          )
+        : [updatedOrder, ...state.orders];
+
+      if (pointsAwarded <= 0) {
+        return { orders: nextOrders };
+      }
+
+      const nextCo2 = Number(
+        (state.impact.co2SavedKg + (target.co2SavedKg || 0)).toFixed(1)
+      );
+      const nextFood = Number(
+        (state.impact.foodSavedKg + (target.foodSavedKg || 0)).toFixed(1)
+      );
       const nextPoints = state.impact.ecoPoints + pointsAwarded;
       return {
-        orders: state.orders.map((o) => (o.id === target.id ? updatedOrder : o)),
+        orders: nextOrders,
         impact: {
           ...state.impact,
-          mealsRescued: state.impact.mealsRescued + target.quantity,
+          mealsRescued: state.impact.mealsRescued + (target.quantity || 1),
           foodSavedKg: nextFood,
           co2SavedKg: nextCo2,
-          moneySavedVnd: state.impact.moneySavedVnd + target.moneySavedVnd,
+          moneySavedVnd:
+            state.impact.moneySavedVnd + (target.moneySavedVnd || 0),
           treesEquivalent: Math.max(1, Math.floor(nextCo2 / 14)),
           ecoPoints: nextPoints,
         },
@@ -300,7 +348,7 @@ export const useEcoSaveStore = create<EcoSaveStore>((set, get) => ({
       };
     });
 
-    await ecosaveApi.verifyQrOrder(clean);
+    void get().syncImpactFromBackend();
     return updatedOrder;
   },
 
@@ -328,6 +376,33 @@ export const useEcoSaveStore = create<EcoSaveStore>((set, get) => ({
       return { ok: false, message: 'Số dư EcoPoints chưa đủ để đổi quà.' };
     }
 
+    if (OBJECT_ID_REGEX.test(rewardId)) {
+      try {
+        const res = await ecosaveApi.redeemReward(rewardId);
+        set((curr) => ({
+          impact: { ...curr.impact, ecoPoints: res.ecoPoints },
+          rewards: curr.rewards.map((r) =>
+            r.id === rewardId
+              ? { ...r, ...res.reward, redeemed: true }
+              : r
+          ),
+        }));
+        void get().syncImpactFromBackend();
+        return {
+          ok: true,
+          message: `Đổi thành công! Mã voucher: ${res.reward.voucherCode}`,
+        };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Không thể đổi thưởng lúc này.',
+        };
+      }
+    }
+
     set((curr) => ({
       impact: {
         ...curr.impact,
@@ -353,7 +428,6 @@ export const useEcoSaveStore = create<EcoSaveStore>((set, get) => ({
       ],
     }));
 
-    await ecosaveApi.redeemReward(rewardId);
     return {
       ok: true,
       message: `Đổi thành công! Mã voucher: ${reward.voucherCode}`,
@@ -381,6 +455,25 @@ export const useEcoSaveStore = create<EcoSaveStore>((set, get) => ({
       settings: { ...state.settings, ...patch },
     })),
 
+  syncImpactFromBackend: async () => {
+    const remoteImpact = await ecosaveApi.getImpactSummary();
+    if (!remoteImpact) return;
+    set((state) => ({
+      impact: remoteImpact.impact ?? state.impact,
+      rewards:
+        remoteImpact.rewards && remoteImpact.rewards.length > 0
+          ? remoteImpact.rewards
+          : state.rewards,
+      pointHistory:
+        remoteImpact.pointHistory && remoteImpact.pointHistory.length > 0
+          ? remoteImpact.pointHistory
+          : state.pointHistory,
+    }));
+    void queryClient.invalidateQueries({
+      queryKey: ['ecosave', 'impact', 'summary'],
+    });
+  },
+
   hydrateFromBackend: async () => {
     const [remoteListings, remoteOrders, remoteImpact] = await Promise.all([
       ecosaveApi.getMyListings(),
@@ -396,6 +489,14 @@ export const useEcoSaveStore = create<EcoSaveStore>((set, get) => ({
       orders:
         remoteOrders && remoteOrders.length > 0 ? remoteOrders : state.orders,
       impact: remoteImpact?.impact ? remoteImpact.impact : state.impact,
+      rewards:
+        remoteImpact?.rewards && remoteImpact.rewards.length > 0
+          ? remoteImpact.rewards
+          : state.rewards,
+      pointHistory:
+        remoteImpact?.pointHistory && remoteImpact.pointHistory.length > 0
+          ? remoteImpact.pointHistory
+          : state.pointHistory,
     }));
   },
 }));

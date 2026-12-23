@@ -1,13 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, type Href } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
+import MapView, { Circle, Marker } from 'react-native-maps';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { XStack, YStack } from 'tamagui';
 
@@ -45,28 +49,42 @@ const QUICK_SEGMENTS: { key: QuickSegmentFilter; label: string }[] = [
   { key: 'flash_sale', label: 'Giảm cuối ngày' },
 ];
 
-const MAP_PIN_POSITIONS: Record<string, { top: `${number}%`; left: `${number}%` }> = {
-  'c-item-1': { top: '26%', left: '24%' },
-  'c-item-2': { top: '34%', left: '62%' },
-  'c-item-3': { top: '54%', left: '34%' },
-  'c-item-4': { top: '62%', left: '70%' },
-  'c-item-5': { top: '20%', left: '48%' },
-  'c-item-6': { top: '72%', left: '22%' },
-  'c-item-7': { top: '46%', left: '78%' },
-};
-
 const RADIUS_CHIPS = [1, 3, 5, 10];
+
+function regionForRadius(
+  coords: { latitude: number; longitude: number },
+  radiusKm: number
+) {
+  const delta = Math.max(0.018, (radiusKm * 2.5) / 111.32);
+  return {
+    latitude: coords.latitude,
+    longitude: coords.longitude,
+    latitudeDelta: delta,
+    longitudeDelta: delta,
+  };
+}
 
 export default function ExploreScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const mapRef = useRef<MapView | null>(null);
   const controller = useMarketplaceController();
 
   const [sheetVisible, setSheetVisible] = useState(false);
   const [draftFilters, setDraftFilters] = useState<FilterState>(controller.filters);
   const [locationModalVisible, setLocationModalVisible] = useState(false);
   const [addressInput, setAddressInput] = useState(controller.manualAddress);
-  const [selectedMapItemId, setSelectedMapItemId] = useState<string>('c-item-1');
+  const [selectedMapItemId, setSelectedMapItemId] = useState<string>('');
+
+  const { initializeLocationAndNearby } = controller;
+  useEffect(() => {
+    void initializeLocationAndNearby();
+  }, [initializeLocationAndNearby]);
+
+  const openLocationModal = () => {
+    setAddressInput(controller.manualAddress);
+    setLocationModalVisible(true);
+  };
 
   const draftPreviewCount = useMemo(
     () =>
@@ -144,16 +162,56 @@ export default function ExploreScreen() {
   };
 
   const handleGrantLocation = async () => {
-    await controller.requestLocationAccess();
-    setLocationModalVisible(false);
+    const ok = await controller.requestLocationAccess();
+    if (ok) {
+      setLocationModalVisible(false);
+    }
   };
 
   const handleSaveManualAddress = () => {
     const clean = addressInput.trim();
     if (clean) {
       controller.setManualAddress(clean);
+      void controller.syncNearbyListings({
+        ...controller.userCoords,
+        areaName: clean,
+        force: false,
+      });
     }
     setLocationModalVisible(false);
+  };
+
+  const handleSeedMoreNearby = async () => {
+    await controller.syncNearbyListings({
+      ...controller.userCoords,
+      areaName: addressInput.trim() || controller.manualAddress,
+      force: true,
+    });
+  };
+
+  const handleSelectRadius = (km: number) => {
+    controller.setDistanceKm(km);
+    mapRef.current?.animateToRegion(regionForRadius(controller.userCoords, km), 350);
+  };
+
+  const handleRecenterMap = () => {
+    mapRef.current?.animateToRegion(
+      regionForRadius(controller.userCoords, controller.filters.distanceKm),
+      350
+    );
+  };
+
+  const handleSelectMapMarker = (item: MarketplaceItem) => {
+    setSelectedMapItemId(item.id);
+    mapRef.current?.animateToRegion(
+      {
+        latitude: item.latitude,
+        longitude: item.longitude,
+        latitudeDelta: Math.max(0.015, (controller.filters.distanceKm * 1.4) / 111.32),
+        longitudeDelta: Math.max(0.015, (controller.filters.distanceKm * 1.4) / 111.32),
+      },
+      280
+    );
   };
 
   const renderMapView = () => (
@@ -169,7 +227,7 @@ export default function ExploreScreen() {
           return (
             <Pressable
               key={km}
-              onPress={() => controller.setDistanceKm(km)}
+              onPress={() => handleSelectRadius(km)}
               style={[styles.radiusPill, active && styles.radiusPillActive]}
               accessibilityRole="button"
             >
@@ -187,52 +245,71 @@ export default function ExploreScreen() {
       </ScrollView>
 
       <View style={styles.radarMapCard}>
-        <View style={styles.mapGridLineH1} />
-        <View style={styles.mapGridLineH2} />
-        <View style={styles.mapGridLineV1} />
-        <View style={styles.mapGridLineV2} />
-        <View style={styles.riverBand}>
-          <AppText variant="caption" color="info" weight="600" numberOfLines={1}>
-            Sông Sài Gòn
-          </AppText>
-        </View>
+        <MapView
+          ref={mapRef}
+          style={styles.realMap}
+          initialRegion={regionForRadius(
+            controller.userCoords,
+            controller.filters.distanceKm
+          )}
+          showsUserLocation={controller.locationStatus === 'granted'}
+          showsMyLocationButton={false}
+          showsCompass
+        >
+          <Circle
+            center={controller.userCoords}
+            radius={controller.filters.distanceKm * 1000}
+            strokeColor="#10b981"
+            strokeWidth={2}
+            fillColor="rgba(16, 185, 129, 0.12)"
+          />
 
-        <View style={styles.streetTagTop}>
-          <AppText variant="caption" color="textMuted" numberOfLines={1}>
-            XUÂN THỦY • QUỐC HƯƠNG
-          </AppText>
-        </View>
+          {controller.filteredItems.map((item) => {
+            const isSelected = selectedMapItem?.id === item.id;
+            const isFree = item.type === 'community_free';
 
-        <View style={styles.userPulseDot}>
-          <View style={styles.userPulseInner} />
-        </View>
+            return (
+              <Marker
+                key={item.id}
+                coordinate={{
+                  latitude: item.latitude,
+                  longitude: item.longitude,
+                }}
+                onPress={() => handleSelectMapMarker(item)}
+                tracksViewChanges={false}
+              >
+                <View
+                  style={[
+                    styles.mapPin,
+                    isFree && styles.mapPinFree,
+                    isSelected && styles.mapPinSelected,
+                  ]}
+                >
+                  <AppText
+                    variant="caption"
+                    color="white"
+                    weight="700"
+                    numberOfLines={1}
+                  >
+                    {isFree ? '0đ' : `${Math.round(item.discountedPrice / 1000)}k`}
+                  </AppText>
+                </View>
+              </Marker>
+            );
+          })}
+        </MapView>
 
-        {controller.filteredItems.map((item) => {
-          const pos = MAP_PIN_POSITIONS[item.id] ?? { top: '45%', left: '50%' };
-          const isSelected = selectedMapItem?.id === item.id;
-          const isFree = item.type === 'community_free';
-
-          return (
-            <Pressable
-              key={item.id}
-              onPress={() => setSelectedMapItemId(item.id)}
-              style={[
-                styles.mapPin,
-                { top: pos.top, left: pos.left },
-                isFree && styles.mapPinFree,
-                isSelected && styles.mapPinSelected,
-              ]}
-              accessibilityRole="button"
-            >
-              <AppText variant="caption" color="white" weight="700" numberOfLines={1}>
-                {isFree ? '0đ' : `${Math.round(item.discountedPrice / 1000)}k`}
-              </AppText>
-            </Pressable>
-          );
-        })}
+        {controller.isSyncingNearby ? (
+          <View style={styles.mapLoadingPill}>
+            <ActivityIndicator size="small" color={colors.primaryDark} />
+            <AppText variant="caption" color="primaryDark" weight="600" numberOfLines={1}>
+              Đang tìm quán quanh đây...
+            </AppText>
+          </View>
+        ) : null}
 
         <Pressable
-          onPress={() => controller.setDistanceKm(controller.filters.distanceKm)}
+          onPress={handleRecenterMap}
           style={styles.recenterBtn}
           accessibilityRole="button"
           accessibilityLabel="Định vị lại vị trí của tôi"
@@ -263,7 +340,7 @@ export default function ExploreScreen() {
         {/* C01 Header: Location (C24), Wishlist (C19), Recent (C20), Notifications (C25) */}
         <XStack style={styles.topHeader}>
           <Pressable
-            onPress={() => setLocationModalVisible(true)}
+            onPress={openLocationModal}
             style={styles.locationBtn}
             accessibilityRole="button"
           >
@@ -385,7 +462,9 @@ export default function ExploreScreen() {
         {/* C24 Location Permission Prompt Banner when not granted */}
         {controller.locationStatus !== 'granted' ? (
           <Pressable
-            onPress={() => setLocationModalVisible(true)}
+            onPress={() => {
+              void handleGrantLocation();
+            }}
             style={styles.permissionBanner}
             accessibilityRole="button"
           >
@@ -665,7 +744,10 @@ export default function ExploreScreen() {
         animationType="slide"
         onRequestClose={() => setLocationModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalOverlay}
+        >
           <View
             style={[
               styles.locationModalCard,
@@ -720,8 +802,28 @@ export default function ExploreScreen() {
               variant="outline"
               onPress={handleSaveManualAddress}
             />
+
+            <Button
+              label={
+                controller.isSyncingNearby
+                  ? 'Đang tạo quán mẫu...'
+                  : 'Tạo thêm quán mẫu quanh đây'
+              }
+              variant="secondary"
+              loading={controller.isSyncingNearby}
+              disabled={controller.isSyncingNearby}
+              onPress={() => {
+                void handleSeedMoreNearby();
+              }}
+            />
+
+            {controller.nearbyNotice ? (
+              <AppText variant="caption" color="primaryDark" align="center">
+                {controller.nearbyNotice}
+              </AppText>
+            ) : null}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );
@@ -942,7 +1044,7 @@ const styles = StyleSheet.create({
     borderColor: colors.primaryDark,
   },
   radarMapCard: {
-    height: 290,
+    height: 320,
     borderRadius: radius.lg,
     backgroundColor: '#e8f5ee',
     borderWidth: 1,
@@ -950,77 +1052,25 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     position: 'relative',
   },
-  mapGridLineH1: {
-    position: 'absolute',
-    top: '34%',
-    left: 0,
-    right: 0,
-    height: 8,
-    backgroundColor: 'rgba(255,255,255,0.85)',
+  realMap: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
   },
-  mapGridLineH2: {
-    position: 'absolute',
-    top: '68%',
-    left: 0,
-    right: 0,
-    height: 6,
-    backgroundColor: 'rgba(255,255,255,0.85)',
-  },
-  mapGridLineV1: {
-    position: 'absolute',
-    left: '30%',
-    top: 0,
-    bottom: 0,
-    width: 8,
-    backgroundColor: 'rgba(255,255,255,0.85)',
-  },
-  mapGridLineV2: {
-    position: 'absolute',
-    left: '68%',
-    top: 0,
-    bottom: 0,
-    width: 6,
-    backgroundColor: 'rgba(255,255,255,0.85)',
-  },
-  riverBand: {
-    position: 'absolute',
-    right: -12,
-    bottom: 14,
-    backgroundColor: '#dbeafe',
-    paddingHorizontal: 22,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-  },
-  streetTagTop: {
+  mapLoadingPill: {
     position: 'absolute',
     top: 10,
     left: 10,
-    backgroundColor: 'rgba(255,255,255,0.9)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radius.md,
-  },
-  userPulseDot: {
-    position: 'absolute',
-    top: '48%',
-    left: '48%',
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: 'rgba(37, 99, 235, 0.25)',
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-  },
-  userPulseInner: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: colors.info,
-    borderWidth: 2,
-    borderColor: colors.white,
+    gap: 6,
+    backgroundColor: 'rgba(255,255,255,0.95)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    elevation: 2,
   },
   mapPin: {
-    position: 'absolute',
     backgroundColor: colors.primary,
     paddingHorizontal: 10,
     paddingVertical: 5,
@@ -1028,13 +1078,16 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: colors.white,
     elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
   },
   mapPinFree: {
     backgroundColor: colors.info,
   },
   mapPinSelected: {
     backgroundColor: colors.text,
-    transform: [{ scale: 1.12 }],
   },
   recenterBtn: {
     position: 'absolute',
@@ -1046,7 +1099,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 2,
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.15,
+    shadowRadius: 3,
   },
   modalOverlay: {
     flex: 1,

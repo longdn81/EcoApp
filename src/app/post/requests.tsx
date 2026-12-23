@@ -72,7 +72,7 @@ export default function PickupRequestsScreen() {
               Yêu cầu đặt nhận
             </AppText>
             <AppText variant="caption" color="textMuted" numberOfLines={1}>
-              D13 & D14 • Duyệt người nhận món
+              Duyệt người nhận món
             </AppText>
           </YStack>
         </XStack>
@@ -191,7 +191,7 @@ export default function PickupRequestsScreen() {
               <>
                 <XStack style={styles.spaceBetween}>
                   <AppText variant="subhead" color="text" weight="700">
-                    D14 • Chi tiết yêu cầu đặt nhận
+                    Chi tiết yêu cầu đặt nhận
                   </AppText>
                   <Pressable onPress={() => setSelectedReq(null)} hitSlop={8}>
                     <Ionicons name="close" size={22} color={colors.textMuted} />

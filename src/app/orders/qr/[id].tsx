@@ -48,7 +48,7 @@ export default function QrPickupScreen() {
             <Ionicons name="arrow-back" size={20} color={colors.text} />
           </Pressable>
           <AppText variant="subhead" color="text" weight="700" numberOfLines={1} style={styles.flex1}>
-            D20 • Mã QR nhận thực phẩm
+            Mã QR nhận thực phẩm
           </AppText>
           <View style={styles.brightPill}>
             <Ionicons name="sunny" size={14} color="#b45309" />
@@ -130,7 +130,7 @@ export default function QrPickupScreen() {
 
           <XStack gap={10}>
             <Button
-              label="Chỉ đường (D21)"
+              label="Chỉ đường"
               variant="outline"
               onPress={() =>
                 router.push(`/orders/directions/${order.id}` as Href)
@@ -138,7 +138,7 @@ export default function QrPickupScreen() {
               style={styles.flex1}
             />
             <Button
-              label="Quét đối soát (D22)"
+              label="Quét đối soát"
               onPress={() => router.push('/orders/scan-qr' as Href)}
               style={styles.flex1}
             />

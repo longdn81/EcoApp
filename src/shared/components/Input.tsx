@@ -31,9 +31,19 @@ export function Input({
   inputStyle,
   placeholderTextColor = colors.textMuted,
   style,
+  editable = true,
+  secureTextEntry,
+  multiline,
+  textContentType,
+  autoComplete,
+  autoCorrect,
+  spellCheck,
+  selectionColor = colors.primary,
   ...props
 }: InputProps) {
   const hasError = Boolean(error);
+  const resolvedTextContentType =
+    textContentType ?? (secureTextEntry ? 'oneTimeCode' : 'none');
 
   return (
     <View style={[styles.wrapper, containerStyle]}>
@@ -47,6 +57,7 @@ export function Input({
         style={[
           styles.field,
           { borderRadius: radius.md },
+          multiline && styles.fieldMultiline,
           hasError && styles.fieldError,
         ]}
       >
@@ -54,16 +65,25 @@ export function Input({
 
         <TextInput
           {...props}
+          editable={editable}
+          secureTextEntry={secureTextEntry}
+          multiline={multiline}
+          textContentType={resolvedTextContentType}
+          autoComplete={autoComplete ?? 'off'}
+          autoCorrect={autoCorrect ?? false}
+          spellCheck={spellCheck ?? false}
+          selectionColor={selectionColor}
+          underlineColorAndroid="transparent"
           placeholderTextColor={placeholderTextColor}
           style={[
             styles.input,
-            { color: colors.text },
+            multiline && styles.inputMultiline,
             inputStyle,
             style,
           ]}
         />
 
-        {rightIcon ? <View style={styles.iconWrap}>{rightIcon}</View> : null}
+        {rightIcon ? <View style={styles.rightIconWrap}>{rightIcon}</View> : null}
       </View>
 
       {hasError ? (
@@ -91,6 +111,10 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     paddingHorizontal: spacing.md,
   },
+  fieldMultiline: {
+    alignItems: 'flex-start',
+    paddingVertical: spacing.xs,
+  },
   fieldError: {
     borderColor: colors.error,
   },
@@ -98,13 +122,24 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 44,
     paddingVertical: spacing.sm,
+    backgroundColor: colors.surface,
+    color: colors.text,
     fontSize: 16,
-    lineHeight: 24,
+  },
+  inputMultiline: {
+    minHeight: 88,
+    textAlignVertical: 'top',
+    lineHeight: 22,
   },
   iconWrap: {
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: spacing.sm,
+  },
+  rightIconWrap: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginLeft: spacing.sm,
   },
   errorText: {
     marginTop: spacing.xs,
